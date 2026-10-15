@@ -8,6 +8,11 @@ import type { SecretKind } from "../types/generated/SecretKind";
 import type { ServerConfig } from "../types/generated/ServerConfig";
 import type { Settings } from "../types/generated/Settings";
 import type { UserError } from "../types/generated/UserError";
+import type { ConnectionTest } from "../types/generated/ConnectionTest";
+import type { HostKeyEntry } from "../types/generated/HostKeyEntry";
+import type { SshHostEntry } from "../types/generated/SshHostEntry";
+import type { AuditEntry } from "../types/generated/AuditEntry";
+import type { AuditFilter } from "../types/generated/AuditFilter";
 import { t, tDyn } from "../i18n";
 
 export function isUserError(e: unknown): e is UserError {
@@ -41,6 +46,19 @@ export const api = {
   importApply: (path: string, mode: ImportMode) =>
     invoke<ConfigView>("import_apply", { path, mode }),
   detectGatewayMac: () => invoke<string | null>("detect_gateway_mac"),
+  testConnection: (serverId: string) => invoke<ConnectionTest>("test_connection", { serverId }),
+  trustHostKey: (serverId: string | null, host: string, port: number, fingerprint: string) =>
+    invoke<null>("trust_host_key", { serverId, host, port, fingerprint }),
+  removeHostKey: (host: string, port: number) => invoke<number>("remove_host_key", { host, port }),
+  listHostKeys: () => invoke<HostKeyEntry[]>("list_host_keys"),
+  provideSecret: (serverId: string, kind: SecretKind, value: string, remember: boolean) =>
+    invoke<null>("provide_secret", { serverId, kind, value, remember }),
+  listSshHosts: () => invoke<SshHostEntry[]>("list_ssh_hosts"),
+  importSshHosts: (aliases: string[]) => invoke<ConfigView>("import_ssh_hosts", { aliases }),
+  auditQuery: (filter: AuditFilter) => invoke<AuditEntry[]>("audit_query", { filter }),
+  auditExport: (path: string, filter: AuditFilter) =>
+    invoke<number>("audit_export", { path, filter }),
+  auditClear: () => invoke<number>("audit_clear"),
 };
 
 export const EVENTS = {

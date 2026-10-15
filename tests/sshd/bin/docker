@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fake docker CLI. Only "keyuser" is in the (fake) docker group, so other users
+# exercise the "permission denied" / fallback paths.
+if [ "$(id -un)" != "keyuser" ]; then
+    echo "permission denied while trying to connect to the Docker daemon socket" >&2
+    exit 1
+fi
+now=$(date +%s)
+case "$*" in
+    "ps -a --format {{json .}}") cat /opt/fixtures/docker_ps_pi.jsonl ;;
+    "ps") echo "CONTAINER ID   IMAGE" ;;
+    "inspect wg-easy"*|"container inspect wg-easy"*) echo "[{}]" ;;
+    "exec wg-easy wg show all dump")
+        sed -e "s/@@NOW_MINUS_60@@/$((now - 60))/" -e "s/@@NOW_MINUS_3600@@/$((now - 3600))/" \
+            /opt/fixtures/wg_dump_pi.txt ;;
+    *) echo "fake docker: unsupported: $*" >&2; exit 1 ;;
+esac

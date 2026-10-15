@@ -5,7 +5,7 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum AppError {
     #[error("configuration invalid: {0}")]
     ConfigInvalid(String),

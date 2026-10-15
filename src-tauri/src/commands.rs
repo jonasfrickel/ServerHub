@@ -8,7 +8,10 @@ use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
 use crate::secrets::{SecretKind, SecretString};
+use crate::ssh::host_keys::HostKeyEntry;
+use crate::ssh::ssh_config::{self, SshHostEntry};
 use crate::state::{AppState, ConfigView, emit_config};
+use crate::storage::audit::{self, AuditAction, AuditEntry, AuditFilter};
 use crate::storage::config::{self, ImportMode, ImportPreview, ServerConfig, Settings};
 
 type Cmd<T> = Result<T, AppError>;
@@ -64,12 +67,13 @@ pub fn save_settings(
 
 /// Create or update a server. `id` is immutable once created.
 #[tauri::command]
-pub fn upsert_server(
+pub async fn upsert_server(
     app: AppHandle,
     state: State<'_, AppState>,
     server: ServerConfig,
     is_new: bool,
 ) -> Cmd<ConfigView> {
+    let id = server.id.clone();
     state.update_config(|c| {
         let pos = c.servers.iter().position(|s| s.id == server.id);
         match (is_new, pos) {
@@ -88,12 +92,17 @@ pub fn upsert_server(
             (false, None) => Err(AppError::NotFound(server.id.clone())),
         }
     })?;
+    state.pool.reset(&id).await;
     emit_config(&app);
     Ok(state.view())
 }
 
 #[tauri::command]
-pub fn delete_server(app: AppHandle, state: State<'_, AppState>, id: String) -> Cmd<ConfigView> {
+pub async fn delete_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Cmd<ConfigView> {
     state.update_config(|c| {
         let before = c.servers.len();
         c.servers.retain(|s| s.id != id);
@@ -110,6 +119,7 @@ pub fn delete_server(app: AppHandle, state: State<'_, AppState>, id: String) -> 
             tracing::warn!(server = %id, "could not delete secret: {e}");
         }
     }
+    state.pool.reset(&id).await;
     emit_config(&app);
     Ok(state.view())
 }
@@ -136,7 +146,7 @@ pub fn reorder_servers(
 
 /// Store a password/passphrase in the secret store. The value is never returned.
 #[tauri::command]
-pub fn set_secret(
+pub async fn set_secret(
     app: AppHandle,
     state: State<'_, AppState>,
     server_id: String,
@@ -152,18 +162,34 @@ pub fn set_secret(
         ));
     }
     state.set_secret(&server_id, kind, &value)?;
+    state.db.audit(
+        Some(&server_id),
+        AuditAction::SecretSet,
+        Some(kind_str(kind)),
+        "ok",
+        None,
+    );
+    state.pool.reset(&server_id).await;
     emit_config(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_secret(
+pub async fn delete_secret(
     app: AppHandle,
     state: State<'_, AppState>,
     server_id: String,
     kind: SecretKind,
 ) -> Cmd<()> {
     state.delete_secret(&server_id, kind)?;
+    state.db.audit(
+        Some(&server_id),
+        AuditAction::SecretDeleted,
+        Some(kind_str(kind)),
+        "ok",
+        None,
+    );
+    state.pool.reset(&server_id).await;
     emit_config(&app);
     Ok(())
 }
@@ -226,4 +252,242 @@ pub fn import_apply(
 #[tauri::command]
 pub async fn detect_gateway_mac(state: State<'_, AppState>) -> Cmd<Option<String>> {
     Ok(state.platform.gateway_mac().await)
+}
+
+fn kind_str(k: SecretKind) -> &'static str {
+    match k {
+        SecretKind::Password => "password",
+        SecretKind::Passphrase => "passphrase",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SSH core
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ConnectionTest {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub remote: String,
+}
+
+/// Connect (user-initiated) and run `uname -srm` to verify the connection.
+#[tauri::command]
+pub async fn test_connection(state: State<'_, AppState>, server_id: String) -> Cmd<ConnectionTest> {
+    let conn = state.connect(&server_id, true).await?;
+    let out = conn
+        .exec("uname -srm", std::time::Duration::from_secs(10))
+        .await;
+    let (result, code) = match &out {
+        Ok(o) => ("ok", o.exit_status.map(|c| c as i32)),
+        Err(_) => ("error", None),
+    };
+    state.db.audit(
+        Some(&server_id),
+        AuditAction::Command,
+        Some("uname -srm (connection test)"),
+        result,
+        code,
+    );
+    let out = out?;
+    Ok(ConnectionTest {
+        host: conn.target.host.clone(),
+        port: conn.target.port,
+        user: conn.target.user.clone(),
+        remote: out.stdout.trim().to_string(),
+    })
+}
+
+/// Trust the host key that was just presented (TOFU). The fingerprint shown to
+/// the user must match the pending key, so the frontend cannot inject a key.
+#[tauri::command]
+pub async fn trust_host_key(
+    state: State<'_, AppState>,
+    server_id: Option<String>,
+    host: String,
+    port: u16,
+    fingerprint: String,
+) -> Cmd<()> {
+    state.pool.trust_pending(&host, port, &fingerprint)?;
+    state.db.audit(
+        server_id.as_deref(),
+        AuditAction::HostKeyTrusted,
+        Some(&format!("{host}:{port} {fingerprint}")),
+        "ok",
+        None,
+    );
+    match server_id {
+        Some(id) => state.pool.reset(&id).await,
+        None => state.pool.reset_all().await,
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_host_key(state: State<'_, AppState>, host: String, port: u16) -> Cmd<usize> {
+    let n = state.pool.host_keys().remove(&host, port)?;
+    state.db.audit(
+        None,
+        AuditAction::HostKeyRemoved,
+        Some(&format!("{host}:{port} ({n} key(s))")),
+        "ok",
+        None,
+    );
+    state.pool.reset_all().await;
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn list_host_keys(state: State<'_, AppState>) -> Cmd<Vec<HostKeyEntry>> {
+    state.pool.host_keys().list()
+}
+
+/// Provide a password or key passphrase after a prompt. With `remember` it is
+/// stored in the Keychain, otherwise only kept in memory for this app run.
+/// Passphrases are verified locally against the key file first.
+#[tauri::command]
+pub async fn provide_secret(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    kind: SecretKind,
+    value: SecretString,
+    remember: bool,
+) -> Cmd<()> {
+    let server = state.server(&server_id)?;
+    if value.is_empty() {
+        return Err(AppError::InvalidInput(
+            "The secret must not be empty.".into(),
+        ));
+    }
+    if kind == SecretKind::Passphrase {
+        let path = server
+            .key_path
+            .as_deref()
+            .ok_or_else(|| AppError::InvalidInput("No key path configured.".into()))?;
+        crate::ssh::auth::load_private_key(
+            &crate::ssh::auth::resolve_key_path(path),
+            Some(&value),
+        )?;
+    }
+    if remember {
+        state.set_secret(&server_id, kind, &value)?;
+        state.db.audit(
+            Some(&server_id),
+            AuditAction::SecretSet,
+            Some(kind_str(kind)),
+            "ok",
+            None,
+        );
+        emit_config(&app);
+    } else {
+        state.set_session_secret(&server_id, kind, value);
+    }
+    state.pool.reset(&server_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_ssh_hosts(state: State<'_, AppState>) -> Cmd<Vec<SshHostEntry>> {
+    let Some(path) = ssh_config::default_path() else {
+        return Ok(vec![]);
+    };
+    let linked: std::collections::HashSet<String> = state
+        .config()
+        .servers
+        .iter()
+        .filter_map(|s| s.linked.as_ref().map(|l| l.host_alias.clone()))
+        .collect();
+    Ok(ssh_config::read_hosts(&path)
+        .into_iter()
+        .map(|mut e| {
+            e.imported = linked.contains(&e.alias);
+            e
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn import_ssh_hosts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    aliases: Vec<String>,
+) -> Cmd<ConfigView> {
+    let path =
+        ssh_config::default_path().ok_or_else(|| AppError::NotFound("~/.ssh/config".into()))?;
+    let entries = ssh_config::read_hosts(&path);
+    let mut skipped = Vec::new();
+    let mut added = Vec::new();
+    state.update_config(|c| {
+        for alias in &aliases {
+            let Some(e) = entries.iter().find(|e| &e.alias == alias) else {
+                continue;
+            };
+            if c.servers
+                .iter()
+                .any(|s| s.linked.as_ref().is_some_and(|l| &l.host_alias == alias))
+            {
+                continue;
+            }
+            let ids = c.servers.iter().map(|s| s.id.clone()).collect();
+            match ssh_config::to_server(e, &ids) {
+                Some(s) => {
+                    added.push(s.id.clone());
+                    c.servers.push(s);
+                }
+                None => skipped.push(alias.clone()),
+            }
+        }
+        Ok(())
+    })?;
+    state.db.audit(
+        None,
+        AuditAction::SshImport,
+        Some(&format!(
+            "imported: {}; skipped: {}",
+            added.join(", "),
+            skipped.join(", ")
+        )),
+        "ok",
+        None,
+    );
+    emit_config(&app);
+    Ok(state.view())
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn audit_query(state: State<'_, AppState>, filter: AuditFilter) -> Cmd<Vec<AuditEntry>> {
+    state.db.audit_query(&filter)
+}
+
+#[tauri::command]
+pub fn audit_export(state: State<'_, AppState>, path: String, filter: AuditFilter) -> Cmd<usize> {
+    let p = PathBuf::from(&path);
+    let ok_ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if !p.is_absolute() || !ok_ext {
+        return Err(AppError::InvalidInput(
+            "Please choose an absolute .csv path.".into(),
+        ));
+    }
+    let entries = state.db.audit_query(&AuditFilter {
+        limit: Some(100_000),
+        ..filter
+    })?;
+    audit::write_csv(&p, &entries)?;
+    Ok(entries.len())
+}
+
+#[tauri::command]
+pub fn audit_clear(state: State<'_, AppState>) -> Cmd<usize> {
+    state.db.audit_clear()
 }

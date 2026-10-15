@@ -3,6 +3,10 @@ import { Sidebar } from "./components/Sidebar";
 import { ConfirmHost } from "./components/Confirm";
 import { ServerFormHost } from "./components/ServerForm";
 import { Toasts } from "./components/Toasts";
+import { ConnectPrompts } from "./components/ConnectPrompts";
+import { SshImportHost } from "./components/SshImport";
+import { AuditLogView } from "./views/AuditLog";
+import { ServerDetailView } from "./views/ServerDetail";
 import { t } from "./i18n";
 import { api, errorMessage } from "./lib/ipc";
 import { useConfig } from "./store/config";
@@ -37,6 +41,10 @@ function Content() {
   switch (view.kind) {
     case "settings":
       return <SettingsView />;
+    case "audit":
+      return <AuditLogView />;
+    case "server":
+      return <ServerDetailView key={view.id} id={view.id} />;
     default:
       return <DashboardView />;
   }
@@ -86,6 +94,8 @@ export default function App() {
         </div>
       </main>
       <ServerFormHost />
+      <SshImportHost />
+      <ConnectPrompts />
       <ConfirmHost />
       <Toasts />
     </div>

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake Raspberry Pi vcgencmd returning fixture output.
+case "${1:-}" in
+    measure_temp) cat /opt/fixtures/vcgencmd_measure_temp.txt ;;
+    get_throttled) cat /opt/fixtures/vcgencmd_get_throttled.txt ;;
+    *) echo "error=1 error_msg=\"Command not registered\"" >&2; exit 1 ;;
+esac

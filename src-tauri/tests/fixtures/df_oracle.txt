@@ -1,0 +1,3 @@
+Filesystem      1-blocks        Used   Available Capacity Mounted on
+/dev/sda1     47173664768 9876324352 37280563200      21% /
+/dev/sda15      109422592    6334464   103088128       6% /boot/efi

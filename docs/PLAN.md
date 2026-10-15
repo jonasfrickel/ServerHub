@@ -93,15 +93,15 @@ parse }`; delta-based metrics (CPU, network) keep previous counters in the monit
 
 ## 3. Milestones
 
-| #   | Milestone                                                                                                                                                     | Status                                                            |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 1   | Skeleton: Tauri + React/TS/Tailwind, config load/validate/save, example config, server list, settings, i18n, platform abstraction + mocks                     | ✅ done – app starts natively on macOS; Rust + Vitest tests green |
-| 2   | SSH core: pool, password/key/passphrase auth, Keychain store, host key TOFU/mismatch, ssh-config import + watcher, audit log, integration tests vs. test sshd | pending                                                           |
-| 3   | Monitoring: tiered reachability, collectors/parsers/capabilities, network context, SQLite history, dashboard cards + sparklines, detail view                  | pending                                                           |
-| 4   | Terminal & SFTP: xterm.js tabs, external terminal launch, SFTP browser with confirmations                                                                     | pending                                                           |
-| 5   | Alerts, HTTP checks, WireGuard control                                                                                                                        | pending                                                           |
-| 6   | Tray & launcher, link tiles                                                                                                                                   | pending                                                           |
-| 7   | Polish & release prep, README, docs                                                                                                                           | pending                                                           |
+| #   | Milestone                                                                                                                                                     | Status                                                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1   | Skeleton: Tauri + React/TS/Tailwind, config load/validate/save, example config, server list, settings, i18n, platform abstraction + mocks                     | ✅ done – app starts natively on macOS; Rust + Vitest tests green                         |
+| 2   | SSH core: pool, password/key/passphrase auth, Keychain store, host key TOFU/mismatch, ssh-config import + watcher, audit log, integration tests vs. test sshd | ✅ done – 5 integration tests vs. Docker sshd green; Keychain roundtrip verified natively |
+| 3   | Monitoring: tiered reachability, collectors/parsers/capabilities, network context, SQLite history, dashboard cards + sparklines, detail view                  | pending                                                                                   |
+| 4   | Terminal & SFTP: xterm.js tabs, external terminal launch, SFTP browser with confirmations                                                                     | pending                                                                                   |
+| 5   | Alerts, HTTP checks, WireGuard control                                                                                                                        | pending                                                                                   |
+| 6   | Tray & launcher, link tiles                                                                                                                                   | pending                                                                                   |
+| 7   | Polish & release prep, README, docs                                                                                                                           | pending                                                                                   |
 
 ## 4. Quality gates
 

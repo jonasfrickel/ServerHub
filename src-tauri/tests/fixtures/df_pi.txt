@@ -1,0 +1,4 @@
+Filesystem          1-blocks        Used    Available Capacity Mounted on
+/dev/mmcblk0p2   62271434752 18903261184  40706015232      32% /
+/dev/mmcblk0p1     264289280    95186944    169102336      37% /boot/firmware
+/dev/sda1       1000202039296 612401782784 336914083840      65% /mnt/data

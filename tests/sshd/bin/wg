@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake wg: requires root like the real tool.
+echo "Unable to access interface: Operation not permitted" >&2
+exit 1

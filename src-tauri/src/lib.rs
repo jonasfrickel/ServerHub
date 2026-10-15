@@ -3,8 +3,10 @@
 pub mod commands;
 pub mod error;
 pub mod logging;
+pub mod network_context;
 pub mod platform;
 pub mod secrets;
+pub mod ssh;
 pub mod state;
 pub mod storage;
 
@@ -37,6 +39,7 @@ pub fn run() {
             let platform = platform::platform_default();
             let state = AppState::new(paths, secrets, platform)?;
             app.manage(state);
+            ssh::watcher::spawn(handle.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -53,6 +56,16 @@ pub fn run() {
             commands::import_preview,
             commands::import_apply,
             commands::detect_gateway_mac,
+            commands::test_connection,
+            commands::trust_host_key,
+            commands::remove_host_key,
+            commands::list_host_keys,
+            commands::provide_secret,
+            commands::list_ssh_hosts,
+            commands::import_ssh_hosts,
+            commands::audit_query,
+            commands::audit_export,
+            commands::audit_clear,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ServerHub");

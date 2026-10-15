@@ -196,6 +196,63 @@ export const en = {
   "terminal.iterm2": "iTerm2",
   "terminal.ghostty": "Ghostty",
 
+  // host keys & credentials
+  "hostkey.unknownTitle": "Unknown host key",
+  "hostkey.unknownBody":
+    "The authenticity of {host}:{port} can't be established. Verify the fingerprint below (e.g. with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server) before trusting it.",
+  "hostkey.trust": "Trust and connect",
+  "hostkey.mismatchTitle": "HOST KEY CHANGED – CONNECTION BLOCKED",
+  "hostkey.mismatchBody":
+    "The host key presented by {host}:{port} does not match the stored key. Someone could be eavesdropping (man-in-the-middle), or the server was reinstalled. ServerHub will not connect.\n\nOnly if you are sure the change is legitimate, remove the stored key. You will then be asked to verify the new fingerprint.",
+  "hostkey.newFingerprint": "Presented fingerprint",
+  "hostkey.remove": "Remove stored key",
+  "hostkey.removeTitle": "Remove stored host key?",
+  "hostkey.removeBody":
+    "The stored key for {host}:{port} will be removed. The next connection will ask you to verify the server's fingerprint again.",
+  "hostkey.typeToConfirm": "Type the host name to confirm:",
+  "hostkey.none": "No trusted host keys stored yet.",
+  "secret.passphraseTitle": "Key passphrase",
+  "secret.passwordTitle": "SSH password",
+  "secret.promptBody": "Enter the {kind} for “{name}”.",
+  "secret.remember": "Remember in macOS Keychain",
+  "secret.unlock": "Unlock",
+
+  // connection
+  "conn.test": "Test connection",
+  "conn.testOk": "Connected to {target}: {remote}",
+
+  // ssh import
+  "sshImport.title": "Import from ~/.ssh/config",
+  "sshImport.body":
+    "Select hosts to import. Imported servers stay linked: changes to HostName, User, Port and IdentityFile in ~/.ssh/config are synced automatically. ServerHub never writes to ~/.ssh/config.",
+  "sshImport.none": "No importable hosts found in ~/.ssh/config.",
+  "sshImport.imported": "imported",
+  "sshImport.import": "Import {count}",
+
+  // audit
+  "audit.title": "Audit log",
+  "audit.allServers": "All servers",
+  "audit.allActions": "All actions",
+  "audit.time": "Time",
+  "audit.server": "Server",
+  "audit.action": "Action",
+  "audit.detail": "Command / path",
+  "audit.result": "Result",
+  "audit.exportCsv": "Export CSV…",
+  "audit.clear": "Clear audit log",
+  "audit.clearTitle": "Clear the audit log?",
+  "audit.clearBody":
+    "All audit entries will be permanently deleted. A single entry recording this action will remain.",
+  "audit.empty": "No entries match the filter.",
+  "audit.exported": "{count} entries exported",
+
+  // server detail
+  "detail.overview": "Overview",
+  "detail.openTerminal": "Open terminal",
+  "detail.openExternal": "Open in {app}",
+  "detail.openSftp": "Files (SFTP)",
+  "detail.edit": "Edit",
+
   // errors (keyed by UserError.kind)
   "error.generic": "Something went wrong.",
   "error.config_invalid": "The configuration is invalid.",

@@ -1,0 +1,15 @@
+# Test sshd for integration tests. Start via scripts/test-sshd.sh (generates keys + password).
+services:
+  sshd:
+    build:
+      context: tests/sshd
+      additional_contexts:
+        fixtures: src-tauri/tests/fixtures
+    image: serverhub-test-sshd:local
+    container_name: serverhub-test-sshd
+    environment:
+      TEST_PASSWORD: ${TEST_PASSWORD:?run scripts/test-sshd.sh}
+    volumes:
+      - ./.test-sshd/keys:/keys:ro
+    ports:
+      - "127.0.0.1:${TEST_SSHD_PORT:-2222}:22"
