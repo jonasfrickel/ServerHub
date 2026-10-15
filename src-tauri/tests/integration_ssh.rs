@@ -381,3 +381,140 @@ async fn metrics_script_end_to_end_with_fake_tools() {
     );
     conn.close().await;
 }
+
+#[tokio::test]
+#[ignore]
+async fn pty_shell_roundtrip_and_resize() {
+    use base64::Engine;
+    use serverhub_lib::ssh::pty::{TerminalEvent, TerminalManager};
+    let e = require_env!();
+    let (_dir, store) = trusted_store(&e).await;
+    let auth = key_auth(&e, "id_ed25519", None).unwrap();
+    let conn = Arc::new(
+        Connection::connect(target(&e, "keyuser"), store, &auth)
+            .await
+            .map_err(|e| e.0)
+            .unwrap(),
+    );
+    let mgr = Arc::new(TerminalManager::default());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let info = mgr
+        .open(
+            "keyuser",
+            conn.clone(),
+            80,
+            24,
+            move |event| {
+                let _ = tx.send(event);
+            },
+            Box::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info.number, 1);
+    mgr.resize(&info.session_id, 120, 40).unwrap();
+    mgr.write(&info.session_id, b"echo SERVERHUB_PTY_OK\n")
+        .unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut output = String::new();
+        while let Some(event) = rx.recv().await {
+            if let TerminalEvent::Data { data } = event {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .unwrap();
+                output.push_str(&String::from_utf8_lossy(&bytes));
+                if output.contains("SERVERHUB_PTY_OK\r\n") {
+                    return output;
+                }
+            }
+        }
+        output
+    })
+    .await
+    .expect("shell did not echo");
+    assert!(output.contains("SERVERHUB_PTY_OK"));
+    mgr.close(&info.session_id).unwrap();
+    conn.close().await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn sftp_browse_upload_rename_download_delete_and_cancel() {
+    use serverhub_lib::ssh::sftp::{self, SftpManager};
+    use std::sync::atomic::AtomicBool;
+    let e = require_env!();
+    let (_dir, store) = trusted_store(&e).await;
+    let auth = key_auth(&e, "id_ed25519", None).unwrap();
+    let conn = Connection::connect(target(&e, "keyuser"), store, &auth)
+        .await
+        .map_err(|e| e.0)
+        .unwrap();
+    let mgr = SftpManager::default();
+    let session = mgr.session("keyuser", &conn).await.unwrap();
+    let home = sftp::home(&session).await.unwrap();
+    assert!(home.ends_with("/keyuser"), "{home}");
+    let testdir = format!("serverhub-test-{}", uuid::Uuid::new_v4());
+    let remote_dir = sftp::mkdir(&session, &home, &testdir).await.unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("sample.txt");
+    std::fs::write(&local, b"hello SFTP test").unwrap();
+    let remote = sftp::join_remote(&remote_dir, "sample.txt");
+    let cancel = AtomicBool::new(false);
+    let progress = |_| {};
+    assert_eq!(
+        sftp::upload(&session, &local, &remote, false, &cancel, &progress)
+            .await
+            .unwrap(),
+        15
+    );
+    let (_, list) = sftp::list(&session, &remote_dir).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "sample.txt");
+    assert_eq!(list[0].permissions.len(), 10);
+    let renamed = sftp::rename(&session, &remote, "renamed.txt")
+        .await
+        .unwrap();
+    let downloaded = local_dir.path().join("downloaded.txt");
+    assert_eq!(
+        sftp::download(&session, &renamed, &downloaded, &cancel, &progress)
+            .await
+            .unwrap(),
+        15
+    );
+    assert_eq!(std::fs::read(&downloaded).unwrap(), b"hello SFTP test");
+    let duplicate = sftp::download(&session, &renamed, &downloaded, &cancel, &progress).await;
+    assert!(
+        duplicate.is_err(),
+        "download must not overwrite existing local files"
+    );
+    assert_eq!(std::fs::read(&downloaded).unwrap(), b"hello SFTP test");
+
+    // Cancellation of an overwrite must preserve the ORIGINAL remote bytes.
+    std::fs::write(&local, b"replacement").unwrap();
+    let cancelled = AtomicBool::new(true);
+    assert!(matches!(
+        sftp::upload(&session, &local, &renamed, true, &cancelled, &progress).await,
+        Err(AppError::Cancelled)
+    ));
+    assert_eq!(
+        session.read(renamed.as_str()).await.unwrap(),
+        b"hello SFTP test"
+    );
+    assert!(matches!(
+        sftp::upload(&session, &local, &renamed, false, &cancel, &progress).await,
+        Err(AppError::FileExists(_))
+    ));
+    sftp::upload(&session, &local, &renamed, true, &cancel, &progress)
+        .await
+        .unwrap();
+    assert_eq!(
+        session.read(renamed.as_str()).await.unwrap(),
+        b"replacement"
+    );
+    let (_, list) = sftp::list(&session, &remote_dir).await.unwrap();
+    assert_eq!(list.len(), 1, "no staging/backup files may remain");
+    assert_eq!(sftp::delete(&session, &remote_dir).await.unwrap(), 2);
+    assert!(!sftp::exists(&session, &remote_dir).await.unwrap());
+    mgr.drop_session("keyuser").await;
+    conn.close().await;
+}

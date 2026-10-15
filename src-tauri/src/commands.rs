@@ -563,3 +563,349 @@ pub fn clear_history(state: State<'_, AppState>, server_id: Option<String>) -> C
     );
     Ok(n)
 }
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+
+use crate::ssh::pty::{TerminalEvent, TerminalInfo};
+use crate::ssh::sftp::{self as sftp_ops, SftpEntry, TransferEvent};
+use tauri::ipc::Channel;
+
+#[tauri::command]
+pub async fn terminal_open(
+    state: State<'_, AppState>,
+    server_id: String,
+    cols: u32,
+    rows: u32,
+    on_event: Channel<TerminalEvent>,
+) -> Cmd<TerminalInfo> {
+    let conn = state.connect(&server_id, true).await?;
+    let db = state.db.clone();
+    let sid = server_id.clone();
+    let target = format!(
+        "{}@{}:{}",
+        conn.target.user, conn.target.host, conn.target.port
+    );
+    let target_close = target.clone();
+    let info = state
+        .terminals
+        .open(
+            &server_id,
+            conn,
+            cols,
+            rows,
+            move |ev| {
+                let _ = on_event.send(ev);
+            },
+            Box::new(move |code| {
+                db.audit(
+                    Some(&sid),
+                    AuditAction::TerminalClose,
+                    Some(&format!("shell {target_close}")),
+                    "ok",
+                    code.map(|c| c as i32),
+                );
+            }),
+        )
+        .await;
+    let (result, detail) = match &info {
+        Ok(i) => ("ok", format!("shell #{} {target}", i.number)),
+        Err(e) => ("error", format!("shell {target}: {e}")),
+    };
+    state.db.audit(
+        Some(&server_id),
+        AuditAction::TerminalOpen,
+        Some(&detail),
+        result,
+        None,
+    );
+    info
+}
+
+#[tauri::command]
+pub fn terminal_write(state: State<'_, AppState>, session_id: String, data: String) -> Cmd<()> {
+    state.terminals.write(&session_id, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn terminal_resize(
+    state: State<'_, AppState>,
+    session_id: String,
+    cols: u32,
+    rows: u32,
+) -> Cmd<()> {
+    if cols == 0 || rows == 0 || cols > 1000 || rows > 1000 {
+        return Err(AppError::InvalidInput("invalid terminal size".into()));
+    }
+    state.terminals.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+pub fn terminal_close(state: State<'_, AppState>, session_id: String) -> Cmd<()> {
+    state.terminals.close(&session_id)
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ExternalLaunch {
+    /// Password servers: the password must be typed manually in the terminal.
+    pub password_note: bool,
+    pub command: String,
+}
+
+#[tauri::command]
+pub async fn open_external(
+    state: State<'_, AppState>,
+    server_id: String,
+    app: Option<config::ExternalTerminal>,
+) -> Cmd<ExternalLaunch> {
+    let server = state.server(&server_id)?;
+    let target = state.target_for(&server)?;
+    let argv = crate::ssh::external_ssh_argv(&server, &target)?;
+    let kind = app.unwrap_or(state.config.read().settings.external_terminal);
+    let res = state.platform.launch_terminal(kind, &argv).await;
+    let command = crate::platform::shell_join(&argv);
+    state.db.audit(
+        Some(&server_id),
+        AuditAction::ExternalTerminal,
+        Some(&format!("{kind:?}: {command}")),
+        if res.is_ok() { "ok" } else { "error" },
+        None,
+    );
+    res?;
+    Ok(ExternalLaunch {
+        password_note: server.auth == config::AuthKind::Password,
+        command,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// SFTP
+// ---------------------------------------------------------------------------
+
+async fn sftp_session(
+    state: &AppState,
+    server_id: &str,
+) -> AppResult<std::sync::Arc<russh_sftp::client::SftpSession>> {
+    let conn = state.connect(server_id, true).await?;
+    state.sftp.session(server_id, &conn).await
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct SftpListing {
+    pub path: String,
+    pub entries: Vec<SftpEntry>,
+}
+
+#[tauri::command]
+pub async fn sftp_list(
+    state: State<'_, AppState>,
+    server_id: String,
+    path: Option<String>,
+) -> Cmd<SftpListing> {
+    let s = sftp_session(&state, &server_id).await?;
+    let dir = match path.filter(|p| !p.is_empty()) {
+        Some(p) => p,
+        None => sftp_ops::home(&s).await?,
+    };
+    let (path, entries) = sftp_ops::list(&s, &dir).await?;
+    Ok(SftpListing { path, entries })
+}
+
+fn audit_result<T>(
+    state: &AppState,
+    server_id: &str,
+    action: AuditAction,
+    detail: &str,
+    r: &AppResult<T>,
+) {
+    let result = match r {
+        Ok(_) => "ok".to_string(),
+        Err(e) => format!("error: {e}"),
+    };
+    state
+        .db
+        .audit(Some(server_id), action, Some(detail), &result, None);
+}
+
+#[tauri::command]
+pub async fn sftp_mkdir(
+    state: State<'_, AppState>,
+    server_id: String,
+    dir: String,
+    name: String,
+) -> Cmd<String> {
+    let s = sftp_session(&state, &server_id).await?;
+    let r = sftp_ops::mkdir(&s, &dir, &name).await;
+    audit_result(
+        &state,
+        &server_id,
+        AuditAction::SftpMkdir,
+        &sftp_ops::join_remote(&dir, &name),
+        &r,
+    );
+    r
+}
+
+#[tauri::command]
+pub async fn sftp_rename(
+    state: State<'_, AppState>,
+    server_id: String,
+    path: String,
+    new_name: String,
+) -> Cmd<String> {
+    let s = sftp_session(&state, &server_id).await?;
+    let r = sftp_ops::rename(&s, &path, &new_name).await;
+    audit_result(
+        &state,
+        &server_id,
+        AuditAction::SftpRename,
+        &format!("{path} → {new_name}"),
+        &r,
+    );
+    r
+}
+
+/// Delete a remote file or directory (recursive). The UI must confirm first.
+#[tauri::command]
+pub async fn sftp_delete(
+    state: State<'_, AppState>,
+    server_id: String,
+    path: String,
+) -> Cmd<usize> {
+    let s = sftp_session(&state, &server_id).await?;
+    let r = sftp_ops::delete(&s, &path).await;
+    let detail = match &r {
+        Ok(n) => format!("{path} ({n} entries)"),
+        Err(_) => path.clone(),
+    };
+    audit_result(&state, &server_id, AuditAction::SftpDelete, &detail, &r);
+    r
+}
+
+/// Start an upload. Returns the transfer id; progress arrives on `on_event`.
+/// Without `overwrite`, an existing remote file yields a `file_exists` error
+/// so the UI can ask for confirmation.
+#[tauri::command]
+pub async fn sftp_upload(
+    state: State<'_, AppState>,
+    server_id: String,
+    local_path: String,
+    remote_dir: String,
+    overwrite: bool,
+    on_event: Channel<TransferEvent>,
+) -> Cmd<String> {
+    let local = PathBuf::from(&local_path);
+    if !local.is_absolute() || !local.is_file() {
+        return Err(AppError::InvalidInput(
+            "Only regular files can be uploaded.".into(),
+        ));
+    }
+    let name = local
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| AppError::InvalidInput("invalid file".into()))?;
+    sftp_ops::validate_name(&name)?;
+    let remote = sftp_ops::join_remote(&remote_dir, &name);
+    let s = sftp_session(&state, &server_id).await?;
+    if !overwrite && sftp_ops::exists(&s, &remote).await? {
+        return Err(AppError::FileExists(remote));
+    }
+    let (id, cancel) = state.sftp.register_transfer();
+    let mgr = state.sftp.clone();
+    let db = state.db.clone();
+    let tid = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let progress = |ev: TransferEvent| {
+            let _ = on_event.send(ev);
+        };
+        let r = sftp_ops::upload(&s, &local, &remote, overwrite, &cancel, &progress).await;
+        let (result, ev) = match &r {
+            Ok(n) => ("ok".to_string(), TransferEvent::Done { bytes: *n as f64 }),
+            Err(AppError::Cancelled) => ("cancelled".to_string(), TransferEvent::Cancelled),
+            Err(e) => (
+                format!("error: {e}"),
+                TransferEvent::Error {
+                    message: crate::error::UserError::from(e).message,
+                },
+            ),
+        };
+        let detail = format!(
+            "{} → {remote}{}",
+            local.display(),
+            if overwrite { " (overwrite)" } else { "" }
+        );
+        db.audit(
+            Some(&server_id),
+            AuditAction::SftpUpload,
+            Some(&detail),
+            &result,
+            None,
+        );
+        progress(ev);
+        mgr.finish_transfer(&tid);
+    });
+    Ok(id)
+}
+
+/// Start a download into `local_dir` (default `~/Downloads`); never overwrites local files.
+#[tauri::command]
+pub async fn sftp_download(
+    state: State<'_, AppState>,
+    server_id: String,
+    remote_path: String,
+    local_dir: Option<String>,
+    on_event: Channel<TransferEvent>,
+) -> Cmd<String> {
+    let dir = match local_dir {
+        Some(d) => PathBuf::from(d),
+        None => {
+            dirs::download_dir().ok_or_else(|| AppError::NotFound("Downloads folder".into()))?
+        }
+    };
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(AppError::InvalidInput(
+            "Please choose an existing folder.".into(),
+        ));
+    }
+    let name = remote_path.rsplit('/').next().unwrap_or("").to_string();
+    let local = sftp_ops::unique_local_path(&dir, &name)?;
+    let s = sftp_session(&state, &server_id).await?;
+    let (id, cancel) = state.sftp.register_transfer();
+    let mgr = state.sftp.clone();
+    let db = state.db.clone();
+    let tid = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let progress = |ev: TransferEvent| {
+            let _ = on_event.send(ev);
+        };
+        let r = sftp_ops::download(&s, &remote_path, &local, &cancel, &progress).await;
+        let (result, ev) = match &r {
+            Ok(n) => ("ok".to_string(), TransferEvent::Done { bytes: *n as f64 }),
+            Err(AppError::Cancelled) => ("cancelled".to_string(), TransferEvent::Cancelled),
+            Err(e) => (
+                format!("error: {e}"),
+                TransferEvent::Error {
+                    message: crate::error::UserError::from(e).message,
+                },
+            ),
+        };
+        db.audit(
+            Some(&server_id),
+            AuditAction::SftpDownload,
+            Some(&format!("{remote_path} → {}", local.display())),
+            &result,
+            None,
+        );
+        progress(ev);
+        mgr.finish_transfer(&tid);
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn sftp_cancel(state: State<'_, AppState>, transfer_id: String) -> bool {
+    state.sftp.cancel(&transfer_id)
+}

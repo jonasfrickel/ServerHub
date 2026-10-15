@@ -3,6 +3,7 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/bindings/
 
 # Local runtime data – never commit real configs, secrets or databases
 config.yaml

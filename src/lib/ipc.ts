@@ -13,6 +13,7 @@ import type { HostKeyEntry } from "../types/generated/HostKeyEntry";
 import type { SshHostEntry } from "../types/generated/SshHostEntry";
 import type { AuditEntry } from "../types/generated/AuditEntry";
 import type { AuditFilter } from "../types/generated/AuditFilter";
+import type { ExternalLaunch } from "../types/generated/ExternalLaunch";
 import { t, tDyn } from "../i18n";
 
 export function isUserError(e: unknown): e is UserError {
@@ -59,6 +60,10 @@ export const api = {
   auditExport: (path: string, filter: AuditFilter) =>
     invoke<number>("audit_export", { path, filter }),
   auditClear: () => invoke<number>("audit_clear"),
+  openExternal: (
+    serverId: string,
+    app?: import("../types/generated/ExternalTerminal").ExternalTerminal,
+  ) => invoke<ExternalLaunch>("open_external", { serverId, app }),
 };
 
 export const EVENTS = {

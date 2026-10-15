@@ -80,6 +80,18 @@ pub fn run() {
             commands::set_visibility,
             commands::get_history,
             commands::clear_history,
+            commands::terminal_open,
+            commands::terminal_write,
+            commands::terminal_resize,
+            commands::terminal_close,
+            commands::open_external,
+            commands::sftp_list,
+            commands::sftp_mkdir,
+            commands::sftp_rename,
+            commands::sftp_delete,
+            commands::sftp_upload,
+            commands::sftp_download,
+            commands::sftp_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ServerHub");

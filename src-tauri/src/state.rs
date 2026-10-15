@@ -81,6 +81,8 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub pool: Arc<Pool>,
     pub net_context: RwLock<crate::network_context::NetworkContext>,
+    pub terminals: Arc<crate::ssh::pty::TerminalManager>,
+    pub sftp: Arc<crate::ssh::sftp::SftpManager>,
 }
 
 /// Config + derived info sent to the frontend. Never contains secret values.
@@ -128,6 +130,8 @@ impl AppState {
             db,
             pool: Arc::new(Pool::new(store)),
             net_context: RwLock::new(crate::network_context::NetworkContext::Unknown),
+            terminals: Arc::default(),
+            sftp: Arc::default(),
         })
     }
 

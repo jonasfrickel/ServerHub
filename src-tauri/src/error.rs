@@ -47,6 +47,8 @@ pub enum AppError {
     Database(String),
     #[error("platform: {0}")]
     Platform(String),
+    #[error("file exists: {0}")]
+    FileExists(String),
     #[error("cancelled")]
     Cancelled,
     #[error("timeout")]
@@ -151,6 +153,11 @@ impl From<&AppError> for UserError {
             AppError::Sftp(m) => ("sftp", format!("SFTP error: {m}"), None),
             AppError::Database(_) => ("database", "Local database error.".into(), None),
             AppError::Platform(m) => ("platform", m.clone(), None),
+            AppError::FileExists(p) => (
+                "file_exists",
+                format!("'{p}' already exists."),
+                Some(serde_json::json!({ "path": p })),
+            ),
             AppError::Cancelled => ("cancelled", "Cancelled.".into(), None),
             AppError::Timeout => ("timeout", "The operation timed out.".into(), None),
             AppError::Io(_) => ("io", "A file operation failed.".into(), None),

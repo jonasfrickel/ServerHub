@@ -10,5 +10,6 @@ AuthorizedKeysFile .ssh/authorized_keys
 Subsystem sftp internal-sftp
 MaxAuthTries 6
 MaxSessions 20
+PerSourcePenalties no
 ClientAliveInterval 30
 LogLevel VERBOSE

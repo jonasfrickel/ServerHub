@@ -7,12 +7,15 @@ import { ConnectPrompts } from "./components/ConnectPrompts";
 import { SshImportHost } from "./components/SshImport";
 import { AuditLogView } from "./views/AuditLog";
 import { ServerDetailView } from "./views/ServerDetail";
+import { TerminalsView } from "./views/Terminals";
+import { SftpView } from "./views/Sftp";
 import { t } from "./i18n";
 import { api, errorMessage } from "./lib/ipc";
 import { useConfig } from "./store/config";
 import { useStatus } from "./store/status";
 import { invoke } from "@tauri-apps/api/core";
 import { useUi } from "./store/ui";
+import { useTerminals } from "./store/terminals";
 import { DashboardView } from "./views/Dashboard";
 import { SettingsView } from "./views/Settings";
 import type { ServerConfig } from "./types/generated/ServerConfig";
@@ -40,16 +43,28 @@ function ConfigErrorBanner() {
 
 function Content() {
   const view = useUi((s) => s.view);
-  switch (view.kind) {
-    case "settings":
-      return <SettingsView />;
-    case "audit":
-      return <AuditLogView />;
-    case "server":
-      return <ServerDetailView key={view.id} id={view.id} />;
-    default:
-      return <DashboardView />;
-  }
+  const current = (() => {
+    switch (view.kind) {
+      case "settings":
+        return <SettingsView />;
+      case "audit":
+        return <AuditLogView />;
+      case "server":
+        return <ServerDetailView key={view.id} id={view.id} />;
+      case "sftp":
+        return <SftpView key={view.id} id={view.id} />;
+      case "terminals":
+        return null;
+      default:
+        return <DashboardView />;
+    }
+  })();
+  return (
+    <>
+      <TerminalsView visible={view.kind === "terminals"} />
+      {current}
+    </>
+  );
 }
 
 /** Tell the backend which servers are visible so background polling can slow down. */
@@ -105,13 +120,39 @@ export default function App() {
       if (e.metaKey && e.key === ",") {
         e.preventDefault();
         navigate({ kind: "settings" });
+      } else if (e.metaKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        navigate({ kind: "terminals" });
+      } else if (
+        e.metaKey &&
+        e.key.toLowerCase() === "w" &&
+        useUi.getState().view.kind === "terminals"
+      ) {
+        const id = useTerminals.getState().active;
+        if (id) {
+          e.preventDefault();
+          void useTerminals.getState().close(id);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
 
-  const onServerDoubleClick = (s: ServerConfig) => navigate({ kind: "server", id: s.id });
+  const onServerDoubleClick = (s: ServerConfig) => {
+    const kind = useConfig.getState().view?.config.settings.default_terminal;
+    if (kind && kind !== "integrated") {
+      void api
+        .openExternal(s.id, kind)
+        .catch((e) => useUi.getState().toast("error", errorMessage(e)));
+    } else {
+      navigate({ kind: "terminals" });
+      void useTerminals
+        .getState()
+        .open(s.id)
+        .catch((e) => useUi.getState().toast("error", errorMessage(e)));
+    }
+  };
 
   if (!view) {
     return (
