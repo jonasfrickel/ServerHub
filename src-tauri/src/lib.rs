@@ -1,14 +1,20 @@
 //! ServerHub backend.
 
+pub mod checks;
+pub mod collectors;
 pub mod commands;
 pub mod error;
 pub mod logging;
+pub mod monitor;
 pub mod network_context;
+pub mod notify;
 pub mod platform;
 pub mod secrets;
 pub mod ssh;
 pub mod state;
 pub mod storage;
+pub mod tray;
+pub mod wireguard;
 
 use std::sync::Arc;
 
@@ -39,7 +45,9 @@ pub fn run() {
             let platform = platform::platform_default();
             let state = AppState::new(paths, secrets, platform)?;
             app.manage(state);
+            app.manage(Arc::new(monitor::Monitor::default()));
             ssh::watcher::spawn(handle.clone());
+            monitor::start(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -66,6 +74,12 @@ pub fn run() {
             commands::audit_query,
             commands::audit_export,
             commands::audit_clear,
+            commands::monitor_snapshot,
+            commands::refresh_server,
+            commands::refresh_all,
+            commands::set_visibility,
+            commands::get_history,
+            commands::clear_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ServerHub");

@@ -10,6 +10,8 @@ import { ServerDetailView } from "./views/ServerDetail";
 import { t } from "./i18n";
 import { api, errorMessage } from "./lib/ipc";
 import { useConfig } from "./store/config";
+import { useStatus } from "./store/status";
+import { invoke } from "@tauri-apps/api/core";
 import { useUi } from "./store/ui";
 import { DashboardView } from "./views/Dashboard";
 import { SettingsView } from "./views/Settings";
@@ -50,6 +52,33 @@ function Content() {
   }
 }
 
+/** Tell the backend which servers are visible so background polling can slow down. */
+function useVisibilityReporting() {
+  const view = useUi((s) => s.view);
+  const servers = useConfig((s) => s.view?.config.servers);
+  useEffect(() => {
+    const report = () => {
+      const foreground = document.visibilityState === "visible" && document.hasFocus();
+      const visible =
+        view.kind === "dashboard"
+          ? (servers ?? []).map((s) => s.id)
+          : "id" in view
+            ? [view.id]
+            : [];
+      void invoke("set_visibility", { visibility: { foreground, visible } }).catch(() => undefined);
+    };
+    report();
+    window.addEventListener("focus", report);
+    window.addEventListener("blur", report);
+    document.addEventListener("visibilitychange", report);
+    return () => {
+      window.removeEventListener("focus", report);
+      window.removeEventListener("blur", report);
+      document.removeEventListener("visibilitychange", report);
+    };
+  }, [view, servers]);
+}
+
 export default function App() {
   const { load, subscribe, view } = useConfig();
   const navigate = useUi((s) => s.navigate);
@@ -61,6 +90,15 @@ export default function App() {
       void unsub.then((f) => f());
     };
   }, [load, subscribe]);
+
+  useEffect(() => {
+    const unsub = useStatus.getState().init();
+    return () => {
+      void unsub.then((f) => f());
+    };
+  }, []);
+
+  useVisibilityReporting();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

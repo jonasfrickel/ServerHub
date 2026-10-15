@@ -87,21 +87,30 @@ parse }`; delta-based metrics (CPU, network) keep previous counters in the monit
   determined unprivileged by checking whether a `utun*` interface carries the `Address` from the
   configured `.conf` (works for wg-quick and the WireGuard.app). In `sudoers` mode the configured
   `status_cmd` is used via `sudo -n` instead.
+- **Reachability states**: `online` (ping+port+login ok), `degraded` (ping fails but SSH ok,
+  port open but login fails, or host pings but SSH port is closed), `offline`, `requires VPN`.
+  The "pings but port closed" case is classified as degraded (deviation: brief only lists two
+  degraded cases) because the host is demonstrably up.
+- **WireGuard dump secrets**: `wg show all dump` prints the interface private key; the parser
+  skips interface lines and preshared keys, nothing raw is stored or logged.
+- **macOS Local Network privacy**: LAN connections need the "Local Network" permission
+  (`NSLocalNetworkUsageDescription` in `src-tauri/Info.plist`). Without it, connects fail with
+  `No route to host`. Dev builds inherit the permission of the launching app (Terminal/IDE).
 - **External terminals**: user/host/port/key path are validated against a strict allowlist before
   building the `ssh` command; nothing user-controlled reaches a shell unescaped; passwords are
   never passed.
 
 ## 3. Milestones
 
-| #   | Milestone                                                                                                                                                     | Status                                                                                    |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 1   | Skeleton: Tauri + React/TS/Tailwind, config load/validate/save, example config, server list, settings, i18n, platform abstraction + mocks                     | ✅ done – app starts natively on macOS; Rust + Vitest tests green                         |
-| 2   | SSH core: pool, password/key/passphrase auth, Keychain store, host key TOFU/mismatch, ssh-config import + watcher, audit log, integration tests vs. test sshd | ✅ done – 5 integration tests vs. Docker sshd green; Keychain roundtrip verified natively |
-| 3   | Monitoring: tiered reachability, collectors/parsers/capabilities, network context, SQLite history, dashboard cards + sparklines, detail view                  | pending                                                                                   |
-| 4   | Terminal & SFTP: xterm.js tabs, external terminal launch, SFTP browser with confirmations                                                                     | pending                                                                                   |
-| 5   | Alerts, HTTP checks, WireGuard control                                                                                                                        | pending                                                                                   |
-| 6   | Tray & launcher, link tiles                                                                                                                                   | pending                                                                                   |
-| 7   | Polish & release prep, README, docs                                                                                                                           | pending                                                                                   |
+| #   | Milestone                                                                                                                                                     | Status                                                                                              |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1   | Skeleton: Tauri + React/TS/Tailwind, config load/validate/save, example config, server list, settings, i18n, platform abstraction + mocks                     | ✅ done – app starts natively on macOS; Rust + Vitest tests green                                   |
+| 2   | SSH core: pool, password/key/passphrase auth, Keychain store, host key TOFU/mismatch, ssh-config import + watcher, audit log, integration tests vs. test sshd | ✅ done – 5 integration tests vs. Docker sshd green; Keychain roundtrip verified natively           |
+| 3   | Monitoring: tiered reachability, collectors/parsers/capabilities, network context, SQLite history, dashboard cards + sparklines, detail view                  | ✅ done – collectors with fixture tests, end-to-end poll vs. test sshd with fake vcgencmd/docker/wg |
+| 4   | Terminal & SFTP: xterm.js tabs, external terminal launch, SFTP browser with confirmations                                                                     | pending                                                                                             |
+| 5   | Alerts, HTTP checks, WireGuard control                                                                                                                        | pending                                                                                             |
+| 6   | Tray & launcher, link tiles                                                                                                                                   | pending                                                                                             |
+| 7   | Polish & release prep, README, docs                                                                                                                           | pending                                                                                             |
 
 ## 4. Quality gates
 

@@ -35,6 +35,15 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn resolve(app: &AppHandle) -> AppResult<Self> {
+        // Development/test override: keep everything under one directory.
+        if let Some(home) = std::env::var_os("SERVERHUB_HOME").filter(|v| !v.is_empty()) {
+            let base = PathBuf::from(home);
+            return Ok(Self::from_dirs(
+                base.clone(),
+                base.clone(),
+                base.join("logs"),
+            ));
+        }
         // `~/Library/Application Support/ServerHub` on macOS, XDG dirs on Linux.
         let p = app.path();
         let config_dir = p
@@ -280,8 +289,15 @@ fn system_known_hosts(cfg: &Config) -> Option<PathBuf> {
     }
 }
 
+/// Notify the frontend about a config change and resync dependent subsystems.
 pub fn emit_config(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         let _ = app.emit(events::CONFIG_UPDATE, state.view());
+    }
+    if app.try_state::<Arc<crate::monitor::Monitor>>().is_some() {
+        crate::monitor::sync_servers(app);
+        let mon = app.state::<Arc<crate::monitor::Monitor>>();
+        mon.kick_context();
+        mon.refresh_all(false);
     }
 }

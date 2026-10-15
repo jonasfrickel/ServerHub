@@ -70,8 +70,7 @@ async fn trusted_store(e: &Env) -> (tempfile::TempDir, Arc<HostKeyStore>) {
     };
     let err = Connection::connect(target(e, "pwuser"), store.clone(), &auth)
         .await
-        .err()
-        .expect("first connect must require host key confirmation");
+        .expect_err("first connect must require host key confirmation");
     let key = err.1.expect("presented key");
     store.trust(&e.host, e.port, &key).unwrap();
     (dir, store)
@@ -223,8 +222,14 @@ async fn pool_reuses_connection_and_blocks_after_auth_failure() {
             password: SecretString::new(pw.clone()),
         }))
     };
-    let a = pool.get("pw", target(&e, "pwuser"), false, make).await.unwrap();
-    let b = pool.get("pw", target(&e, "pwuser"), false, make).await.unwrap();
+    let a = pool
+        .get("pw", target(&e, "pwuser"), false, make)
+        .await
+        .unwrap();
+    let b = pool
+        .get("pw", target(&e, "pwuser"), false, make)
+        .await
+        .unwrap();
     assert!(Arc::ptr_eq(&a, &b), "connection must be reused");
 
     // many exec channels over one connection
@@ -244,7 +249,10 @@ async fn pool_reuses_connection_and_blocks_after_auth_failure() {
             password: SecretString::new("wrong".into()),
         }))
     };
-    let err = pool.get("bad", target(&e, "pwuser"), false, bad).await.unwrap_err();
+    let err = pool
+        .get("bad", target(&e, "pwuser"), false, bad)
+        .await
+        .unwrap_err();
     assert!(matches!(err, AppError::AuthFailed));
     // automatic retries are blocked (no new login attempt → fail2ban safe)
     let calls = std::sync::atomic::AtomicUsize::new(0);
@@ -252,8 +260,124 @@ async fn pool_reuses_connection_and_blocks_after_auth_failure() {
         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         bad()
     };
-    let err = pool.get("bad", target(&e, "pwuser"), false, counting).await.unwrap_err();
+    let err = pool
+        .get("bad", target(&e, "pwuser"), false, counting)
+        .await
+        .unwrap_err();
     assert!(matches!(err, AppError::AuthFailed));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     pool.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn metrics_script_end_to_end_with_fake_tools() {
+    use serverhub_lib::collectors::{self, CollectorState, ParseCtx, capabilities};
+    use serverhub_lib::storage::config::{CollectorKind, default_network_exclude};
+
+    let e = require_env!();
+    let (_d, store) = trusted_store(&e).await;
+    let auth = key_auth(&e, "id_ed25519", None).unwrap();
+    let conn = Connection::connect(target(&e, "keyuser"), store.clone(), &auth)
+        .await
+        .map_err(|e| e.0)
+        .unwrap();
+
+    let cfg =
+        serverhub_lib::storage::config::parse(include_str!("../../config.example.yaml")).unwrap();
+    let pi = &cfg.servers[0];
+    let script = collectors::build_script(pi, &CollectorKind::ALL);
+    let excl = default_network_exclude();
+    let mut state = CollectorState::default();
+    let mut last = None;
+    for _ in 0..2 {
+        let out = conn.exec(&script, Duration::from_secs(20)).await.unwrap();
+        assert!(
+            out.stdout.contains("@@END@@"),
+            "script must always complete"
+        );
+        let ctx = ParseCtx {
+            now: std::time::Instant::now(),
+            unix_now: chrono::Utc::now().timestamp(),
+            network_exclude: &excl,
+        };
+        last = Some(collectors::parse_output(
+            &out.stdout,
+            &CollectorKind::ALL,
+            &mut state,
+            &ctx,
+        ));
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    let m = last.unwrap();
+    assert!(m.cpu_pct.is_some(), "cpu delta after 2 polls");
+    assert!(m.cores.unwrap() >= 1);
+    assert!(m.memory.is_some());
+    assert_eq!(m.temperature_c, Some(47.2), "fake vcgencmd");
+    assert!(m.root_disk().is_some());
+    assert!(m.network.is_some());
+    assert!(m.throttling.as_ref().unwrap().under_voltage_now);
+    let d = m.docker.as_ref().unwrap();
+    assert_eq!((d.running, d.stopped, d.unhealthy), (5, 2, 1));
+    let wg = m.wireguard.as_ref().unwrap();
+    assert_eq!(wg.peers.len(), 3);
+    assert_eq!(wg.active, 1);
+
+    // capabilities: keyuser has docker, wg-easy present
+    let caps = capabilities::parse(
+        &conn
+            .exec(
+                &capabilities::script(collectors::DEFAULT_WG_CMD),
+                Duration::from_secs(20),
+            )
+            .await
+            .unwrap()
+            .stdout,
+    );
+    assert_eq!(caps.user, "keyuser");
+    assert!(caps.vcgencmd);
+    assert_eq!(caps.docker, capabilities::Access::Yes);
+    assert!(caps.wg_easy);
+    conn.close().await;
+
+    // pwuser is not in the docker group → error section + hint
+    let pw = PasswordAuth {
+        password: SecretString::new(e.password.clone()),
+    };
+    let conn = Connection::connect(target(&e, "pwuser"), store, &pw)
+        .await
+        .map_err(|e| e.0)
+        .unwrap();
+    let out = conn.exec(&script, Duration::from_secs(20)).await.unwrap();
+    let ctx = ParseCtx {
+        now: std::time::Instant::now(),
+        unix_now: 0,
+        network_exclude: &excl,
+    };
+    let m = collectors::parse_output(
+        &out.stdout,
+        &CollectorKind::ALL,
+        &mut CollectorState::default(),
+        &ctx,
+    );
+    assert!(m.docker.unwrap().error.is_some());
+    assert!(m.wireguard.unwrap().error.is_some());
+    let caps = capabilities::parse(
+        &conn
+            .exec(
+                &capabilities::script(collectors::DEFAULT_WG_CMD),
+                Duration::from_secs(20),
+            )
+            .await
+            .unwrap()
+            .stdout,
+    );
+    assert_eq!(caps.docker, capabilities::Access::No);
+    let hints = capabilities::hints(&caps, &CollectorKind::ALL);
+    assert!(
+        hints
+            .iter()
+            .any(|h| h.command.as_deref() == Some("sudo usermod -aG docker pwuser"))
+    );
+    conn.close().await;
 }

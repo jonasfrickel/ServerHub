@@ -491,3 +491,75 @@ pub fn audit_export(state: State<'_, AppState>, path: String, filter: AuditFilte
 pub fn audit_clear(state: State<'_, AppState>) -> Cmd<usize> {
     state.db.audit_clear()
 }
+
+// ---------------------------------------------------------------------------
+// Monitoring
+// ---------------------------------------------------------------------------
+
+type MonitorState<'a> = State<'a, std::sync::Arc<crate::monitor::Monitor>>;
+
+#[tauri::command]
+pub fn monitor_snapshot(
+    state: State<'_, AppState>,
+    mon: MonitorState<'_>,
+) -> crate::monitor::MonitorSnapshot {
+    mon.snapshot(state.network_context())
+}
+
+/// "Refresh now". `force` also retries after auth/host-key blocks.
+#[tauri::command]
+pub async fn refresh_server(
+    state: State<'_, AppState>,
+    mon: MonitorState<'_>,
+    server_id: String,
+    force: bool,
+) -> Cmd<()> {
+    if force {
+        state.pool.reset(&server_id).await;
+    }
+    mon.refresh(&server_id, force);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn refresh_all(mon: MonitorState<'_>) {
+    mon.kick_context();
+    mon.refresh_all(false);
+}
+
+#[tauri::command]
+pub fn set_visibility(mon: MonitorState<'_>, visibility: crate::monitor::Visibility) {
+    mon.set_visibility(visibility);
+}
+
+#[tauri::command]
+pub fn get_history(
+    state: State<'_, AppState>,
+    server_id: String,
+    metrics: Vec<String>,
+    range_s: i64,
+) -> Cmd<Vec<crate::storage::history::Series>> {
+    if !(60..=7 * 86_400).contains(&range_s) {
+        return Err(AppError::InvalidInput("invalid range".into()));
+    }
+    let metrics: Vec<String> = metrics
+        .into_iter()
+        .filter(|m| crate::storage::history::METRICS.contains(&m.as_str()))
+        .collect();
+    state
+        .db
+        .history(&server_id, &metrics, range_s, crate::storage::db::now_ms())
+}
+
+#[tauri::command]
+pub fn clear_history(state: State<'_, AppState>, server_id: Option<String>) -> Cmd<usize> {
+    let n = state.db.clear_samples(server_id.as_deref())?;
+    state.db.audit(
+        server_id.as_deref(),
+        AuditAction::HistoryCleared,
+        Some(&format!("{n} samples")),
+        "ok",
+        None,
+    );
+    Ok(n)
+}

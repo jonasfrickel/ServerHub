@@ -1,6 +1,13 @@
+import { invoke } from "@tauri-apps/api/core";
 import { t } from "../i18n";
-import { useServers } from "../store/config";
+import { useConfig, useServers } from "../store/config";
+import { useStatus } from "../store/status";
 import { useUi } from "../store/ui";
+import { ServerCard } from "../components/ServerCard";
+import { ServerActions } from "../components/ServerActions";
+import { HttpChips } from "../components/HttpChips";
+import { startVpn } from "../lib/wireguard";
+import { useNow } from "../lib/hooks";
 
 export function EmptyServers() {
   const { openServerForm, setSshImportOpen } = useUi();
@@ -25,24 +32,31 @@ export function EmptyServers() {
 
 export function DashboardView() {
   const servers = useServers();
+  const thresholds = useConfig((s) => s.view?.config.settings.thresholds);
+  const { statuses, metrics, sparks, context } = useStatus();
   const navigate = useUi((s) => s.navigate);
+  const now = useNow();
   if (servers.length === 0) return <EmptyServers />;
+  if (!thresholds) return null;
   return (
     <div className="h-full overflow-auto p-5">
-      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(340px,1fr))]">
+      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(360px,1fr))]">
         {servers.map((s) => (
-          <button
+          <ServerCard
             key={s.id}
-            className="card p-4 text-left hover:border-border-strong"
-            onClick={() => navigate({ kind: "server", id: s.id })}
-          >
-            <div className="font-semibold">
-              {s.icon} {s.name}
-            </div>
-            <div className="mono text-muted text-[12px]">
-              {s.user}@{s.addresses[0]?.host}:{s.port}
-            </div>
-          </button>
+            server={s}
+            status={statuses[s.id]}
+            metrics={metrics[s.id]}
+            sparks={sparks[s.id]}
+            thresholds={thresholds}
+            context={context.context}
+            now={now}
+            onOpen={() => navigate({ kind: "server", id: s.id })}
+            onRefresh={() => void invoke("refresh_server", { serverId: s.id, force: true })}
+            onStartVpn={startVpn}
+            actions={<ServerActions server={s} compact />}
+            extra={<HttpChips serverId={s.id} />}
+          />
         ))}
       </div>
     </div>
