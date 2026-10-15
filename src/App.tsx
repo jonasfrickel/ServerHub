@@ -1,0 +1,93 @@
+import { useEffect } from "react";
+import { Sidebar } from "./components/Sidebar";
+import { ConfirmHost } from "./components/Confirm";
+import { ServerFormHost } from "./components/ServerForm";
+import { Toasts } from "./components/Toasts";
+import { t } from "./i18n";
+import { api, errorMessage } from "./lib/ipc";
+import { useConfig } from "./store/config";
+import { useUi } from "./store/ui";
+import { DashboardView } from "./views/Dashboard";
+import { SettingsView } from "./views/Settings";
+import type { ServerConfig } from "./types/generated/ServerConfig";
+
+function ConfigErrorBanner() {
+  const error = useConfig((s) => s.view?.error);
+  const toast = useUi((s) => s.toast);
+  if (!error) return null;
+  return (
+    <div className="border-b border-err/50 bg-err/10 px-4 py-2 text-[12px]">
+      <div className="flex items-center gap-2">
+        <span className="text-err font-semibold">■ {t("config.errorTitle")}</span>
+        <span className="text-muted">{t("config.errorBody")}</span>
+        <button
+          className="btn ml-auto"
+          onClick={() => api.reloadConfig().catch((e) => toast("error", errorMessage(e)))}
+        >
+          {t("config.reload")}
+        </button>
+      </div>
+      <pre className="mono text-err/90 mt-1 whitespace-pre-wrap select-text">{error}</pre>
+    </div>
+  );
+}
+
+function Content() {
+  const view = useUi((s) => s.view);
+  switch (view.kind) {
+    case "settings":
+      return <SettingsView />;
+    default:
+      return <DashboardView />;
+  }
+}
+
+export default function App() {
+  const { load, subscribe, view } = useConfig();
+  const navigate = useUi((s) => s.navigate);
+
+  useEffect(() => {
+    void load();
+    const unsub = subscribe();
+    return () => {
+      void unsub.then((f) => f());
+    };
+  }, [load, subscribe]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === ",") {
+        e.preventDefault();
+        navigate({ kind: "settings" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
+
+  const onServerDoubleClick = (s: ServerConfig) => navigate({ kind: "server", id: s.id });
+
+  if (!view) {
+    return (
+      <div className="h-full flex items-center justify-center text-muted">
+        {t("common.loading")}
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex">
+      <Sidebar onServerDoubleClick={onServerDoubleClick} />
+      <main className="flex-1 min-w-0 flex flex-col">
+        <div className="drag-region h-11 shrink-0 border-b border-border" />
+        <ConfigErrorBanner />
+        <div className="flex-1 min-h-0">
+          <Content />
+        </div>
+      </main>
+      <ServerFormHost />
+      <ConfirmHost />
+      <Toasts />
+    </div>
+  );
+}

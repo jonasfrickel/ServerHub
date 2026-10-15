@@ -1,0 +1,30 @@
+# Dependencies & build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local runtime data – never commit real configs, secrets or databases
+config.yaml
+!config.example.yaml
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+known_hosts
+.env
+.env.*
+
+# Integration test artefacts (generated keys, passwords)
+.test-sshd/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Original task brief (contains personal infrastructure details)
+ServerHub_Devin_Prompt.md

@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono", monospace;
+
+  --color-bg: #111315;
+  --color-surface: #181b1f;
+  --color-surface-2: #1f2328;
+  --color-border: #2a2f35;
+  --color-border-strong: #3a4148;
+  --color-fg: #e6e8ea;
+  --color-muted: #9aa3ad;
+  --color-faint: #6b737c;
+  --color-accent: #22d3ee;
+  --color-accent-strong: #06b6d4;
+  --color-ok: #22c55e;
+  --color-warn: #f59e0b;
+  --color-err: #ef4444;
+  --color-unknown: #6b7280;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg text-fg font-sans text-[13px] antialiased select-none;
+    -webkit-font-smoothing: antialiased;
+  }
+  input,
+  textarea,
+  select {
+    @apply select-text;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border-strong);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-surface border border-border rounded-lg;
+  }
+  .input {
+    @apply w-full bg-bg border border-border rounded-md px-2 py-1.5 text-fg placeholder:text-faint
+      focus:border-accent focus:outline-none;
+  }
+  .label {
+    @apply block text-[11px] uppercase tracking-wide text-muted mb-1;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium
+      border border-border bg-surface-2 text-fg hover:border-border-strong hover:bg-[#262b31]
+      disabled:opacity-50 disabled:pointer-events-none transition-colors;
+  }
+  .btn-primary {
+    @apply bg-accent/15 border-accent/50 text-accent hover:bg-accent/25 hover:border-accent;
+  }
+  .btn-danger {
+    @apply bg-err/10 border-err/50 text-err hover:bg-err/20 hover:border-err;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent hover:bg-surface-2 hover:border-transparent;
+  }
+  .mono {
+    @apply font-mono tabular-nums;
+  }
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+}
+
+/* uPlot minimal styles (we don't render legends/axes for sparklines) */
+.uplot {
+  font-family: var(--font-mono);
+}
+.u-legend {
+  display: none;
+}
