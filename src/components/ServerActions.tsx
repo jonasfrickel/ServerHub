@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { enterSessionSecret } from "../lib/connect";
 import { t } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
 import { useConfig } from "../store/config";
@@ -43,10 +44,33 @@ export function ServerActions({ server, compact }: { server: ServerConfig; compa
     else void external(defaultTerminal);
   }
 
+  async function manualCredential() {
+    setBusy(true);
+    try {
+      const kind = server.auth === "password" ? "password" : "passphrase";
+      if (await enterSessionSecret(server.id, kind)) {
+        await integrated();
+      }
+    } catch (e) {
+      toast("error", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="flex items-center gap-1">
       <button className="btn btn-primary" disabled={busy} onClick={defaultAction}>
         ❯ {compact ? "SSH" : t("detail.openTerminal")}
+      </button>
+      <button
+        className="btn"
+        disabled={busy}
+        onClick={() => void manualCredential()}
+        title={t("secret.sessionAction")}
+        aria-label={t("secret.sessionAction")}
+      >
+        {compact ? "🔑" : t("secret.sessionAction")}
       </button>
       <button
         className="btn"

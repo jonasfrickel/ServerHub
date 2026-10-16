@@ -83,7 +83,8 @@ export const en = {
   "server.password": "Password",
   "server.passphrase": "Key passphrase",
   "server.passphraseHint": "Optional. Only needed for passphrase-protected keys.",
-  "server.secretHint": "Secrets are stored only in the macOS Keychain and never shown again.",
+  "server.secretHint":
+    "Secrets entered here are stored in macOS Keychain. For session-only entry, use the key button on a server card.",
   "server.addresses": "Addresses",
   "server.addressesHint":
     "Ordered list. With network awareness, the address is chosen by context (Home → LAN, VPN → LAN/WireGuard, Away → public).",
@@ -242,7 +243,10 @@ export const en = {
   "secret.passwordTitle": "SSH password",
   "secret.promptBody": "Enter the {kind} for “{name}”.",
   "secret.remember": "Remember in macOS Keychain",
-  "secret.unlock": "Unlock",
+  "secret.unlock": "Continue",
+  "secret.sessionAction": "Enter SSH secret for this session",
+  "secret.keychainUnavailable":
+    "Keychain unavailable. Enter the SSH secret for this session without saving it.",
 
   // connection
   "conn.test": "Test connection",

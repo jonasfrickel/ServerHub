@@ -203,7 +203,8 @@ impl AppState {
             .ok_or_else(|| AppError::NotFound(id.to_string()))
     }
 
-    /// Secret lookup for connecting: session cache first, then the secret store.
+    /// Secret lookup for an explicit connection: session cache first, then
+    /// Keychain. Cache a successful Keychain read for background reconnects.
     pub fn lookup_secret(
         &self,
         server_id: &str,
@@ -216,7 +217,11 @@ impl AppState {
         {
             return Ok(Some(s.clone()));
         }
-        self.get_secret(server_id, kind)
+        let secret = self.get_secret(server_id, kind)?;
+        if let Some(value) = &secret {
+            self.set_session_secret(server_id, kind, value.clone());
+        }
+        Ok(secret)
     }
 
     pub fn set_session_secret(&self, server_id: &str, kind: SecretKind, value: SecretString) {
@@ -248,16 +253,15 @@ impl AppState {
         self.pool
             .get(server_id, target, force, || {
                 crate::ssh::build_auth(&server, |k| {
-                    // Background polling must not unlock Keychain on startup.
-                    // A user-initiated connection can prompt once; subsequent
-                    // polls reuse the connection or cached credential state.
+                    // Background polling never unlocks Keychain, including on
+                    // reconnect. A user-initiated connect reads it once, then
+                    // the in-memory session cache is used for later polls.
                     if !force
                         && self
                             .session_secrets
                             .read()
                             .get(&secrets::account(&server.id, k))
                             .is_none()
-                        && self.cached_secret_status(&server.id, k) != Some(true)
                     {
                         return Ok(None);
                     }
@@ -310,6 +314,7 @@ impl AppState {
         value: &SecretString,
     ) -> AppResult<()> {
         self.secrets.set(server_id, kind, value)?;
+        self.set_session_secret(server_id, kind, value.clone());
         self.secret_flags
             .write()
             .insert(secrets::account(server_id, kind), true);
@@ -441,6 +446,37 @@ mod tests {
         assert!(view.secrets.iter().all(|s| s.has_password.is_none()));
         state.cache_secret_status("pi", SecretKind::Passphrase, true);
         assert_eq!(state.view().secrets[0].has_passphrase, Some(true));
+    }
+
+    #[test]
+    fn session_password_never_queries_unavailable_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().to_path_buf();
+        let paths = AppPaths::from_dirs(base.clone(), base.clone(), base.join("logs"));
+        let state = AppState::new(
+            paths,
+            Arc::new(PromptingStore),
+            Arc::new(MockPlatform::default()),
+        )
+        .unwrap();
+        state.set_session_secret(
+            "pi",
+            SecretKind::Password,
+            SecretString::new("FAKE-PASSWORD-FOR-TESTING".into()),
+        );
+        assert_eq!(
+            state
+                .lookup_secret("pi", SecretKind::Password)
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "FAKE-PASSWORD-FOR-TESTING"
+        );
+        assert!(
+            state
+                .cached_secret_status("pi", SecretKind::Password)
+                .is_none()
+        );
     }
 
     #[test]

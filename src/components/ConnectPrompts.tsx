@@ -145,14 +145,16 @@ export function ConnectPrompts() {
           data-autofocus
           autoFocus
         />
-        <label className="flex items-center gap-2 mt-3 text-[12px]">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => setRemember(e.target.checked)}
-          />
-          {t("secret.remember")}
-        </label>
+        {prompt.allowRemember !== false && (
+          <label className="flex items-center gap-2 mt-3 text-[12px]">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            {t("secret.remember")}
+          </label>
+        )}
       </form>
     </Modal>
   );

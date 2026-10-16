@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { api, isUserError } from "./ipc";
 import type { SecretKind } from "../types/generated/SecretKind";
+import { useConfig } from "../store/config";
+import { t } from "../i18n";
 
 export interface HostKeyInfo {
   host: string;
@@ -27,6 +29,7 @@ type Prompt =
       serverId: string;
       secret: SecretKind;
       error?: string;
+      allowRemember?: boolean;
       resolve: (v: { value: string; remember: boolean } | null) => void;
     };
 
@@ -63,6 +66,20 @@ const ask = <T>(build: (resolve: (v: T) => void) => Prompt) =>
       }),
     );
   });
+
+/** Ask before connecting, without opening Keychain or persisting the value. */
+export async function enterSessionSecret(serverId: string, secret: SecretKind): Promise<boolean> {
+  const provided = await ask<{ value: string; remember: boolean } | null>((resolve) => ({
+    kind: "secret",
+    serverId,
+    secret,
+    allowRemember: false,
+    resolve,
+  }));
+  if (!provided) return false;
+  await api.provideSecret(serverId, secret, provided.value, false);
+  return true;
+}
 
 /**
  * Run a connection-dependent action and interactively resolve host-key and
@@ -101,24 +118,46 @@ export async function withConnect<T>(serverId: string, action: () => Promise<T>)
         await api.removeHostKey(info.host, info.port);
         continue;
       }
-      if (e.kind === "passphrase_required" || e.kind === "password_required") {
-        const secret: SecretKind = e.kind === "passphrase_required" ? "passphrase" : "password";
-        let error: string | undefined;
+      if (
+        e.kind === "passphrase_required" ||
+        e.kind === "password_required" ||
+        e.kind === "secret_store" ||
+        e.kind === "auth_failed"
+      ) {
+        const auth = useConfig.getState().view?.config.servers.find((s) => s.id === serverId)?.auth;
+        if (e.kind === "auth_failed" && auth !== "password") throw e;
+        const secret: SecretKind =
+          e.kind === "passphrase_required" ||
+          ((e.kind === "secret_store" || e.kind === "auth_failed") && auth === "key")
+            ? "passphrase"
+            : "password";
+        let error: string | undefined =
+          e.kind === "secret_store"
+            ? t("secret.keychainUnavailable")
+            : e.kind === "auth_failed"
+              ? e.message
+              : undefined;
+        let allowRemember = e.kind !== "secret_store" && e.kind !== "auth_failed";
         for (;;) {
           const v = await ask<{ value: string; remember: boolean } | null>((resolve) => ({
             kind: "secret",
             serverId,
             secret,
             error,
+            allowRemember,
             resolve,
           }));
           if (!v) throw e;
           try {
-            await api.provideSecret(serverId, secret, v.value, v.remember);
+            await api.provideSecret(serverId, secret, v.value, allowRemember && v.remember);
             break;
           } catch (err) {
-            if (isUserError(err) && err.kind === "passphrase_required") {
-              error = err.message;
+            if (
+              isUserError(err) &&
+              (err.kind === "passphrase_required" || err.kind === "secret_store")
+            ) {
+              error = err.kind === "secret_store" ? t("secret.keychainUnavailable") : err.message;
+              allowRemember = false;
               continue;
             }
             throw err;

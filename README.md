@@ -77,6 +77,11 @@ Secrets are stored in the macOS Keychain under service `ServerHub`
 (account = server ID or `ID:passphrase`), or held only in memory when
 “Remember” is left unchecked. macOS may ask to allow Keychain access;
 canceling it prevents authentication until the secret is entered again.
+To bypass an inaccessible Keychain entirely, use the **key button** beside
+SSH on a server card. Enter the SSH password (or protected-key passphrase)
+before connecting; it is kept in memory only until ServerHub exits and is
+never written to config, SQLite or Keychain. A normal SSH attempt can also
+offer session-only entry if Keychain access is denied.
 If the Keychain's **login** password is not accepted, it may still be the
 previous macOS account password after a password change. Do not reset the
 Keychain without a backup: doing so can lose other stored credentials.
