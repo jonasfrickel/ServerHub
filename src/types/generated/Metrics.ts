@@ -6,4 +6,16 @@ import type { Network } from "./Network";
 import type { Throttling } from "./Throttling";
 import type { WireguardStatus } from "./WireguardStatus";
 
-export type Metrics = { ts: number, cpu_pct: number | null, cores: number | null, memory: Memory | null, temperature_c: number | null, temperature_source: string | null, disks: Array<Disk>, network: Network | null, throttling: Throttling | null, docker: DockerStatus | null, wireguard: WireguardStatus | null, };
+export type Metrics = {
+  ts: number;
+  cpu_pct: number | null;
+  cores: number | null;
+  memory: Memory | null;
+  temperature_c: number | null;
+  temperature_source: string | null;
+  disks: Array<Disk>;
+  network: Network | null;
+  throttling: Throttling | null;
+  docker: DockerStatus | null;
+  wireguard: WireguardStatus | null;
+};

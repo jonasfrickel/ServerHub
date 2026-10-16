@@ -7,4 +7,24 @@ import type { Link } from "./Link";
 import type { ServerAlertOverrides } from "./ServerAlertOverrides";
 import type { SshConfigLink } from "./SshConfigLink";
 
-export type ServerConfig = { id: string, name: string, icon: string | null, color: string | null, group: string | null, user: string, port: number, auth: AuthKind, key_path: string | null, network_aware: boolean, addresses: Array<Address>, collectors: Array<CollectorKind>, wireguard_cmd: string | null, poll_interval_s: number | null, http_checks: Array<HttpCheck>, links: Array<Link>, tags: Array<string>, alerts: ServerAlertOverrides, linked: SshConfigLink | null, };
+export type ServerConfig = {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  group: string | null;
+  user: string;
+  port: number;
+  auth: AuthKind;
+  key_path: string | null;
+  network_aware: boolean;
+  addresses: Array<Address>;
+  collectors: Array<CollectorKind>;
+  wireguard_cmd: string | null;
+  poll_interval_s: number | null;
+  http_checks: Array<HttpCheck>;
+  links: Array<Link>;
+  tags: Array<string>;
+  alerts: ServerAlertOverrides;
+  linked: SshConfigLink | null;
+};

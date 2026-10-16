@@ -33,8 +33,17 @@ pub fn build_auth(
                 .as_deref()
                 .ok_or_else(|| AppError::InvalidInput("No key path configured.".into()))?;
             let path = resolve_key_path(path);
-            let passphrase = lookup(SecretKind::Passphrase)?;
-            let key = load_private_key(&path, passphrase.as_ref())?;
+            let key = match load_private_key(&path, None) {
+                Ok(key) => key,
+                Err(AppError::PassphraseRequired) => {
+                    let passphrase = lookup(SecretKind::Passphrase)?;
+                    let Some(passphrase) = passphrase else {
+                        return Err(AppError::PassphraseRequired);
+                    };
+                    load_private_key(&path, Some(&passphrase))?
+                }
+                Err(e) => return Err(e),
+            };
             Ok(Box::new(KeyAuth::new(key)))
         }
     }
@@ -79,7 +88,7 @@ mod tests {
             crate::storage::config::parse(include_str!("../../../config.example.yaml")).unwrap();
         let pi = &cfg.servers[0];
         let t = connection::Target {
-            host: "192.168.2.65".into(),
+            host: "192.168.56.10".into(),
             port: 22,
             user: "jo".into(),
         };
@@ -87,7 +96,7 @@ mod tests {
         assert_eq!(argv[0], "ssh");
         assert_eq!(argv[1], "-i");
         assert!(argv[2].ends_with("/.ssh/id_ed25519"));
-        assert_eq!(argv[3], "jo@192.168.2.65");
+        assert_eq!(argv[3], "jo@192.168.56.10");
 
         let mut pw = pi.clone();
         pw.auth = AuthKind::Password;
@@ -97,7 +106,7 @@ mod tests {
         };
         assert_eq!(
             external_ssh_argv(&pw, &t2).unwrap(),
-            vec!["ssh", "-p", "2222", "jo@192.168.2.65"]
+            vec!["ssh", "-p", "2222", "jo@192.168.56.10"]
         );
 
         let evil = connection::Target {

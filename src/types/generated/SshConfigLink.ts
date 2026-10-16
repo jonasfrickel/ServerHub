@@ -4,4 +4,4 @@
  * Marks a server as imported from `~/.ssh/config`. Linked fields (host, user,
  * port, key path) are kept in sync with that file.
  */
-export type SshConfigLink = { host_alias: string, };
+export type SshConfigLink = { host_alias: string };

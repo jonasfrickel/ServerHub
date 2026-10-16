@@ -148,7 +148,7 @@ impl Default for WireguardSettings {
             down_cmd: "/opt/homebrew/bin/wg-quick down {conf}".into(),
             status_cmd: "/opt/homebrew/bin/wg show interfaces".into(),
             privilege_mode: PrivilegeMode::Osascript,
-            check_host: "10.8.0.1".into(),
+            check_host: String::new(),
         }
     }
 }
@@ -434,10 +434,16 @@ pub fn is_safe_path(s: &str) -> bool {
 }
 
 fn is_http_url(s: &str) -> bool {
-    (s.starts_with("http://") || s.starts_with("https://"))
-        && s.len() > 8
-        && s.len() <= 2048
-        && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+    if s.len() > 2048 || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(s) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 fn is_single_line(s: &str) -> bool {
@@ -575,11 +581,9 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<String>> {
             ));
         }
         if let Some(cmd) = &srv.wireguard_cmd
-            && (!is_single_line(cmd) || cmd.trim().is_empty())
+            && crate::collectors::wireguard::validated_command(cmd).is_none()
         {
-            errs.push(format!(
-                "{p}.wireguard_cmd: must be a single non-empty line"
-            ));
+            errs.push(format!("{p}.wireguard_cmd: expected 'wg show all dump' or 'docker exec <container> wg show all dump'"));
         }
         for (j, h) in srv.http_checks.iter().enumerate() {
             let hp = format!("{p}.http_checks[{j}]");
@@ -844,7 +848,7 @@ settings:
     down_cmd: "/opt/homebrew/bin/wg-quick down {conf}"
     status_cmd: "/opt/homebrew/bin/wg show interfaces"
     privilege_mode: osascript  # osascript | sudoers
-    check_host: "10.8.0.1"
+    check_host: ""               # set in Settings, or use a server's WireGuard address
   thresholds:
     temp_c: 70
     ram_pct: 90

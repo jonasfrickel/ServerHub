@@ -88,15 +88,23 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// Default secret store for the current platform.
-pub fn platform_default() -> Box<dyn SecretStore> {
+pub fn platform_default() -> AppResult<Box<dyn SecretStore>> {
+    // An isolated development profile must never access the real login Keychain.
+    // Its credentials are ephemeral; production builds ignore this override.
+    if cfg!(debug_assertions) && std::env::var_os("SERVERHUB_HOME").is_some() {
+        tracing::info!("isolated development profile: ephemeral in-memory secret store");
+        return Ok(Box::new(MemoryStore::default()));
+    }
     #[cfg(target_os = "macos")]
     {
-        match KeychainStore::new() {
-            Ok(store) => return Box::new(store),
-            Err(e) => tracing::error!("Keychain unavailable, falling back to memory store: {e}"),
-        }
+        // Fail closed: silently falling back to memory would make a user think
+        // a password was saved securely when it was not.
+        Ok(Box::new(KeychainStore::new()?))
     }
-    Box::new(MemoryStore::default())
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Box::new(MemoryStore::default()))
+    }
 }
 
 #[cfg(test)]

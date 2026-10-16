@@ -14,6 +14,26 @@ use crate::storage::config::CollectorKind;
 
 pub const ACTIVE_WINDOW_S: u64 = 180;
 
+/// Restrict remote status commands to a small set of known-safe argument
+/// vectors. No shells, environment assignments, pipes, substitutions or flags.
+pub fn validated_command(cmd: &str) -> Option<String> {
+    let args: Vec<&str> = cmd.split_whitespace().collect();
+    match args.as_slice() {
+        ["wg", "show", "all", "dump"] => Some("wg show all dump".into()),
+        ["docker", "exec", container, "wg", "show", "all", "dump"]
+            if !container.is_empty()
+                && !container.starts_with('-')
+                && container.len() <= 128
+                && container
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) =>
+        {
+            Some(format!("docker exec {container} wg show all dump"))
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_wg_dump(text: &str, unix_now: i64) -> WireguardStatus {
     let mut st = WireguardStatus::default();
     if section_error(text) {
@@ -55,7 +75,7 @@ impl Collector for WireguardCollector {
         &["wireguard"]
     }
     fn script_fragment(&self, ctx: &ScriptCtx) -> String {
-        let cmd = ctx.wireguard_cmd;
+        let cmd = validated_command(ctx.wireguard_cmd).unwrap_or_else(|| "wg show all dump".into());
         format!(
             "{}({cmd} 2>/dev/null || sudo -n {cmd} 2>/dev/null || wg show all dump 2>/dev/null || sudo -n wg show all dump 2>/dev/null) || echo '@@ERR:wireguard@@'\n",
             section_header("wireguard")
@@ -92,7 +112,7 @@ mod tests {
         assert_eq!(st.peers[0].endpoint.as_deref(), Some("198.51.100.23:61234"));
         assert_eq!(st.peers[1].handshake_ago_s, None);
         assert_eq!(st.peers[1].endpoint, None);
-        assert_eq!(st.peers[2].allowed_ips, "10.8.0.4/32, fd00::4/128");
+        assert_eq!(st.peers[2].allowed_ips, "10.20.30.4/32, fd00::4/128");
         assert!(st.peers[0].public_key.ends_with('…'));
         let dump = format!("{st:?}");
         assert!(!dump.contains("PRIVATE"), "private key leaked");
@@ -104,5 +124,16 @@ mod tests {
         assert!(parse_wg_dump("@@ERR:wireguard@@\n", 0).error.is_some());
         let st = parse_wg_dump("", 0);
         assert!(st.peers.is_empty() && st.error.is_none());
+    }
+
+    #[test]
+    fn command_rejects_shell_input() {
+        assert_eq!(
+            validated_command("docker exec wg-easy wg show all dump").as_deref(),
+            Some("docker exec wg-easy wg show all dump")
+        );
+        assert!(validated_command("docker exec wg-easy;rm wg show all dump").is_none());
+        assert!(validated_command("docker exec $(whoami) wg show all dump").is_none());
+        assert!(validated_command("docker exec -i wg show all dump").is_none());
     }
 }

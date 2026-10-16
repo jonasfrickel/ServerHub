@@ -6,20 +6,28 @@ import type { TerminalKind } from "./TerminalKind";
 import type { Thresholds } from "./Thresholds";
 import type { WireguardSettings } from "./WireguardSettings";
 
-export type Settings = { poll_interval_s: number, history_retention_h: number, 
-/**
- * Action for double-click / Enter on a server: integrated terminal or an external app.
- */
-default_terminal: TerminalKind, 
-/**
- * App used for "Open in external terminal".
- */
-external_terminal: ExternalTerminal, launcher_shortcut: string, 
-/**
- * Also trust keys found in `~/.ssh/known_hosts` (read-only).
- */
-use_system_known_hosts: boolean, home_network: HomeNetwork, wireguard: WireguardSettings, thresholds: Thresholds, notifications: NotificationSettings, 
-/**
- * Interface name patterns (prefix match, `*` suffix optional) excluded from network totals.
- */
-network_exclude: Array<string>, };
+export type Settings = {
+  poll_interval_s: number;
+  history_retention_h: number;
+  /**
+   * Action for double-click / Enter on a server: integrated terminal or an external app.
+   */
+  default_terminal: TerminalKind;
+  /**
+   * App used for "Open in external terminal".
+   */
+  external_terminal: ExternalTerminal;
+  launcher_shortcut: string;
+  /**
+   * Also trust keys found in `~/.ssh/known_hosts` (read-only).
+   */
+  use_system_known_hosts: boolean;
+  home_network: HomeNetwork;
+  wireguard: WireguardSettings;
+  thresholds: Thresholds;
+  notifications: NotificationSettings;
+  /**
+   * Interface name patterns (prefix match, `*` suffix optional) excluded from network totals.
+   */
+  network_exclude: Array<string>;
+};

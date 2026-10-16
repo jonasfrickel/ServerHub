@@ -11,7 +11,7 @@ mod network;
 mod temperature;
 mod throttling;
 pub mod types;
-mod wireguard;
+pub mod wireguard;
 
 use std::collections::HashMap;
 use std::time::Instant;

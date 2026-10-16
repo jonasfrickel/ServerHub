@@ -2,4 +2,4 @@
 import type { NetworkContext } from "./NetworkContext";
 import type { TunnelState } from "./TunnelState";
 
-export type ContextUpdate = { context: NetworkContext, tunnel: TunnelState, };
+export type ContextUpdate = { context: NetworkContext; tunnel: TunnelState };

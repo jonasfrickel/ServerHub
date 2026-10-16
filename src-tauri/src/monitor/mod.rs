@@ -30,6 +30,7 @@ pub mod events {
     pub const STATUS: &str = "status:update";
     pub const METRICS: &str = "metrics:update";
     pub const CONTEXT: &str = "context:update";
+    pub const HTTP: &str = "http:update";
 }
 
 const TCP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -99,6 +100,13 @@ pub struct MetricsUpdate {
     pub metrics: Metrics,
 }
 
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct HttpUpdate {
+    pub server_id: String,
+    pub checks: Vec<checks::http::HttpResult>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, TS)]
 #[ts(export)]
 pub struct ContextUpdate {
@@ -112,6 +120,7 @@ pub struct MonitorSnapshot {
     pub statuses: Vec<ServerStatus>,
     pub metrics: Vec<MetricsUpdate>,
     pub context: ContextUpdate,
+    pub http: Vec<HttpUpdate>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, TS)]
@@ -144,6 +153,7 @@ struct ServerRuntime {
 pub struct Monitor {
     statuses: RwLock<HashMap<String, ServerStatus>>,
     latest: RwLock<HashMap<String, Metrics>>,
+    http: RwLock<HashMap<String, Vec<checks::http::HttpResult>>>,
     collector_state: Mutex<HashMap<String, CollectorState>>,
     caps_checked: Mutex<HashSet<String>>,
     runtimes: Mutex<HashMap<String, ServerRuntime>>,
@@ -157,6 +167,7 @@ impl Default for Monitor {
         Self {
             statuses: RwLock::default(),
             latest: RwLock::default(),
+            http: RwLock::default(),
             collector_state: Mutex::default(),
             caps_checked: Mutex::default(),
             runtimes: Mutex::default(),
@@ -187,6 +198,15 @@ impl Monitor {
                 context: ctx,
                 tunnel: *self.tunnel.read(),
             },
+            http: self
+                .http
+                .read()
+                .iter()
+                .map(|(server_id, checks)| HttpUpdate {
+                    server_id: server_id.clone(),
+                    checks: checks.clone(),
+                })
+                .collect(),
         }
     }
 
@@ -381,6 +401,22 @@ fn spawn_server_loop(
             };
             let force_now = force.swap(false, Ordering::SeqCst);
             let (mut status, metrics) = poll_server(&state, &mon, &server, force_now).await;
+            let context = state.network_context();
+            let checks = futures::future::join_all(
+                server
+                    .http_checks
+                    .iter()
+                    .map(|item| checks::http::check(item, context, server.network_aware)),
+            )
+            .await;
+            mon.http.write().insert(id.clone(), checks.clone());
+            let _ = app.emit(
+                events::HTTP,
+                HttpUpdate {
+                    server_id: id.clone(),
+                    checks: checks.clone(),
+                },
+            );
             let interval = mon.effective_interval(&server, &state);
             status.interval_s = interval.as_secs() as u32;
 
@@ -398,7 +434,7 @@ fn spawn_server_loop(
                     },
                 );
             }
-            crate::notify::evaluate(&app, &server, &status, metrics.as_ref());
+            crate::notify::evaluate(&app, &server, &status, metrics.as_ref(), &checks);
             mon.statuses.write().insert(id.clone(), status.clone());
             let _ = app.emit(events::STATUS, status);
             crate::tray::refresh(&app);
@@ -411,6 +447,7 @@ fn spawn_server_loop(
         let mon = app.state::<Arc<Monitor>>();
         mon.statuses.write().remove(&id);
         mon.latest.write().remove(&id);
+        mon.http.write().remove(&id);
         mon.runtimes.lock().remove(&id);
     })
 }
@@ -449,6 +486,7 @@ pub fn sync_servers(app: &AppHandle) {
     }
     mon.statuses.write().retain(|k, _| ids.contains(k));
     mon.latest.write().retain(|k, _| ids.contains(k));
+    mon.http.write().retain(|k, _| ids.contains(k));
 }
 
 fn spawn_context_loop(app: AppHandle) {

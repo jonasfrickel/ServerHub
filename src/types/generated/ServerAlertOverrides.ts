@@ -3,4 +3,10 @@
 /**
  * Per-server overrides; `None` = use the global value.
  */
-export type ServerAlertOverrides = { enabled: boolean | null, temp_c: number | null, ram_pct: number | null, disk_pct: number | null, cpu_pct: number | null, };
+export type ServerAlertOverrides = {
+  enabled: boolean | null;
+  temp_c: number | null;
+  ram_pct: number | null;
+  disk_pct: number | null;
+  cpu_pct: number | null;
+};

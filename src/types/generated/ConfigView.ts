@@ -5,4 +5,9 @@ import type { SecretStatus } from "./SecretStatus";
 /**
  * Config + derived info sent to the frontend. Never contains secret values.
  */
-export type ConfigView = { config: Config, error: string | null, path: string, secrets: Array<SecretStatus>, };
+export type ConfigView = {
+  config: Config;
+  error: string | null;
+  path: string;
+  secrets: Array<SecretStatus>;
+};

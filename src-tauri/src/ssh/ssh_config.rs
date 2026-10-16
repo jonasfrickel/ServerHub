@@ -375,7 +375,7 @@ Host *
     User fallback
 
 Host pi raspberry
-    HostName 192.168.2.65
+    HostName 192.168.56.10
     User jo
     IdentityFile ~/.ssh/id_ed25519
 
@@ -401,14 +401,14 @@ Host plain
         assert_eq!(names, vec!["pi", "raspberry", "oracle", "plain"]);
 
         let pi = &hosts[0];
-        assert_eq!(pi.hostname, "192.168.2.65");
+        assert_eq!(pi.hostname, "192.168.56.10");
         // `Host *` comes first, so first-match-wins gives "fallback" for User.
         assert_eq!(pi.user.as_deref(), Some("fallback"));
         assert_eq!(pi.port, 22);
         assert_eq!(pi.identity_file.as_deref(), Some("~/.ssh/id_ed25519"));
 
         let raspberry = &hosts[1];
-        assert_eq!(raspberry.hostname, "192.168.2.65");
+        assert_eq!(raspberry.hostname, "192.168.56.10");
 
         let oracle = &hosts[2];
         assert_eq!(oracle.port, 2222);
@@ -449,7 +449,7 @@ Host plain
     #[test]
     fn to_server_and_sync() {
         let hosts = parse_hosts(
-            "Host My Pi\n HostName 192.168.2.65\n User jo\n IdentityFile ~/.ssh/k\n",
+            "Host My Pi\n HostName 192.168.56.10\n User jo\n IdentityFile ~/.ssh/k\n",
             Path::new("/tmp"),
         );
         assert_eq!(hosts.len(), 2); // "My" and "Pi" are two patterns
@@ -464,14 +464,14 @@ Host plain
         let mut s2 = srv.clone();
         let changed = vec![SshHostEntry {
             alias: "Pi".into(),
-            hostname: "192.168.2.70".into(),
+            hostname: "192.168.56.70".into(),
             user: Some("jo2".into()),
             port: 2022,
             identity_file: None,
             imported: true,
         }];
         assert!(sync_linked(&mut s2, &changed));
-        assert_eq!(s2.addresses[0].host, "192.168.2.70");
+        assert_eq!(s2.addresses[0].host, "192.168.56.70");
         assert_eq!(s2.user, "jo2");
         assert_eq!(s2.port, 2022);
         assert!(!sync_linked(&mut s2, &changed));

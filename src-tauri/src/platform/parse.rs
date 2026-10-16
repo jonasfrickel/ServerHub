@@ -76,7 +76,7 @@ pub fn tunnel_has_ipv4(ifconfig: &str, addr: Ipv4Addr) -> bool {
     false
 }
 
-/// Extract the first IPv4 `Address = 10.8.0.2/24` from a WireGuard `.conf`.
+/// Extract the first IPv4 `Address = 10.20.30.2/24` from a WireGuard `.conf`.
 pub fn wg_conf_address(conf: &str) -> Option<Ipv4Addr> {
     for line in conf.lines() {
         let line = line.trim();
@@ -102,19 +102,19 @@ mod tests {
 
     #[test]
     fn ping() {
-        let out = "PING 192.168.2.65 (192.168.2.65): 56 data bytes\n64 bytes from 192.168.2.65: icmp_seq=0 ttl=64 time=4.512 ms\n\n--- 192.168.2.65 ping statistics ---\n1 packets transmitted, 1 packets received, 0.0% packet loss\n";
+        let out = "PING 192.168.56.10 (192.168.56.10): 56 data bytes\n64 bytes from 192.168.56.10: icmp_seq=0 ttl=64 time=4.512 ms\n\n--- 192.168.56.10 ping statistics ---\n1 packets transmitted, 1 packets received, 0.0% packet loss\n";
         assert_eq!(ping_latency(out), Some(4.512));
         assert_eq!(ping_latency("Request timeout for icmp_seq 0\n"), None);
     }
 
     #[test]
     fn route() {
-        let out = "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.2.1\n  interface: en0\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n";
+        let out = "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.56.1\n  interface: en0\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n";
         assert_eq!(
             default_route(out),
             Some(DefaultRoute {
                 interface: "en0".into(),
-                gateway: "192.168.2.1".into()
+                gateway: "192.168.56.1".into()
             })
         );
         assert_eq!(
@@ -125,10 +125,10 @@ mod tests {
 
     #[test]
     fn arp() {
-        let out = "? (192.168.2.1) at 4:b:c:dd:e:f on en0 ifscope [ethernet]\n";
+        let out = "? (192.168.56.1) at 4:b:c:dd:e:f on en0 ifscope [ethernet]\n";
         assert_eq!(arp_mac(out).as_deref(), Some("04:0b:0c:dd:0e:0f"));
         assert_eq!(
-            arp_mac("? (192.168.2.1) at (incomplete) on en0 ifscope [ethernet]"),
+            arp_mac("? (192.168.56.1) at (incomplete) on en0 ifscope [ethernet]"),
             None
         );
         assert_eq!(
@@ -139,16 +139,16 @@ mod tests {
 
     #[test]
     fn tunnel() {
-        let out = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags=8863<UP> mtu 1500\n\tinet 10.8.0.2 netmask 0xffffff00 broadcast 192.168.2.255\nutun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.8.0.3 --> 10.8.0.3 netmask 0xffffff00\n";
-        assert!(tunnel_has_ipv4(out, "10.8.0.3".parse().unwrap()));
+        let out = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags=8863<UP> mtu 1500\n\tinet 10.20.30.2 netmask 0xffffff00 broadcast 192.168.56.255\nutun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.20.30.3 --> 10.20.30.3 netmask 0xffffff00\n";
+        assert!(tunnel_has_ipv4(out, "10.20.30.3".parse().unwrap()));
         // same address on a non-tunnel interface does not count
-        assert!(!tunnel_has_ipv4(out, "10.8.0.2".parse().unwrap()));
+        assert!(!tunnel_has_ipv4(out, "10.20.30.2".parse().unwrap()));
     }
 
     #[test]
     fn wg_conf() {
-        let conf = "[Interface]\nPrivateKey = FAKE-KEY-FOR-TESTING\nAddress = 10.8.0.3/24, fd00::3/64\nDNS = 10.8.0.1\n\n[Peer]\nAllowedIPs = 0.0.0.0/0\n";
-        assert_eq!(wg_conf_address(conf), Some("10.8.0.3".parse().unwrap()));
+        let conf = "[Interface]\nPrivateKey = FAKE-KEY-FOR-TESTING\nAddress = 10.20.30.3/24, fd00::3/64\nDNS = 10.20.30.1\n\n[Peer]\nAllowedIPs = 0.0.0.0/0\n";
+        assert_eq!(wg_conf_address(conf), Some("10.20.30.3".parse().unwrap()));
         assert_eq!(wg_conf_address("[Interface]\n"), None);
     }
 }

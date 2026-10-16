@@ -9,8 +9,10 @@ import { AuditLogView } from "./views/AuditLog";
 import { ServerDetailView } from "./views/ServerDetail";
 import { TerminalsView } from "./views/Terminals";
 import { SftpView } from "./views/Sftp";
+import { AlertsView } from "./views/Alerts";
+import { setVpn } from "./lib/wireguard";
 import { t } from "./i18n";
-import { api, errorMessage } from "./lib/ipc";
+import { api, errorMessage, on } from "./lib/ipc";
 import { useConfig } from "./store/config";
 import { useStatus } from "./store/status";
 import { invoke } from "@tauri-apps/api/core";
@@ -49,6 +51,8 @@ function Content() {
         return <SettingsView />;
       case "audit":
         return <AuditLogView />;
+      case "alerts":
+        return <AlertsView />;
       case "server":
         return <ServerDetailView key={view.id} id={view.id} />;
       case "sftp":
@@ -96,6 +100,7 @@ function useVisibilityReporting() {
 
 export default function App() {
   const { load, subscribe, view } = useConfig();
+  const loadError = useConfig((s) => s.loadError);
   const navigate = useUi((s) => s.navigate);
 
   useEffect(() => {
@@ -116,6 +121,40 @@ export default function App() {
   useVisibilityReporting();
 
   useEffect(() => {
+    const run = async (type: string, id?: string) => {
+      if (type === "wg") {
+        void setVpn(useStatus.getState().context.tunnel !== "up");
+      } else if (type === "refresh") {
+        await invoke("refresh_all");
+      } else if (type === "settings") {
+        navigate({ kind: "settings" });
+      } else if (id && type === "external") {
+        await api.openExternal(id);
+      } else if (id && type === "terminal") {
+        navigate({ kind: "terminals" });
+        await useTerminals.getState().open(id);
+      } else if (id && type === "sftp") {
+        navigate({ kind: "sftp", id });
+      } else if (id && type === "detail") {
+        navigate({ kind: "server", id });
+      }
+    };
+    const unsubs = Promise.all([
+      on<{ type: string; id?: string }>("launcher:action", ({ type, id }) => {
+        void run(type, id).catch((e) => useUi.getState().toast("error", errorMessage(e)));
+      }),
+      on<string>("tray:open-ssh", (id) => {
+        void run("terminal", id).catch((e) => useUi.getState().toast("error", errorMessage(e)));
+      }),
+      on<string>("tray:view-server", (id) => void run("detail", id)),
+      on("tray:wireguard", () => void setVpn(useStatus.getState().context.tunnel !== "up")),
+    ]);
+    return () => {
+      void unsubs.then((fns) => fns.forEach((fn) => fn()));
+    };
+  }, [navigate]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === ",") {
         e.preventDefault();
@@ -123,6 +162,9 @@ export default function App() {
       } else if (e.metaKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
         navigate({ kind: "terminals" });
+      } else if (e.metaKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        void invoke("show_launcher");
       } else if (
         e.metaKey &&
         e.key.toLowerCase() === "w" &&
@@ -155,6 +197,17 @@ export default function App() {
   };
 
   if (!view) {
+    if (loadError) {
+      return (
+        <div className="h-full flex flex-col items-center justify-center gap-3 p-6">
+          <h1 className="text-err font-semibold">{t("config.errorTitle")}</h1>
+          <p className="text-muted select-text">{loadError}</p>
+          <button className="btn btn-primary" onClick={() => void load()}>
+            {t("common.retry")}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="h-full flex items-center justify-center text-muted">
         {t("common.loading")}

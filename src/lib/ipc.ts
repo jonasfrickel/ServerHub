@@ -31,6 +31,8 @@ export function errorMessage(e: unknown): string {
 export const api = {
   appInfo: () => invoke<AppInfo>("get_app_info"),
   getConfig: () => invoke<ConfigView>("get_config"),
+  checkSecret: (serverId: string, kind: SecretKind) =>
+    invoke<boolean>("check_secret", { serverId, kind }),
   reloadConfig: () => invoke<ConfigView>("reload_config"),
   saveSettings: (settings: Settings) => invoke<ConfigView>("save_settings", { settings }),
   upsertServer: (server: ServerConfig, isNew: boolean) =>

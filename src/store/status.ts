@@ -7,6 +7,8 @@ import type { MetricsUpdate } from "../types/generated/MetricsUpdate";
 import type { ContextUpdate } from "../types/generated/ContextUpdate";
 import type { MonitorSnapshot } from "../types/generated/MonitorSnapshot";
 import type { Series } from "../types/generated/Series";
+import type { HttpUpdate } from "../types/generated/HttpUpdate";
+import type { HttpResult } from "../types/generated/HttpResult";
 
 export const SPARK_METRICS = ["cpu", "mem", "temp", "disk_root", "net_rx", "net_tx"] as const;
 export type SparkMetric = (typeof SPARK_METRICS)[number];
@@ -23,6 +25,7 @@ type Sparks = Record<string, Partial<Record<SparkMetric, SparkSeries>>>;
 interface StatusState {
   statuses: Record<string, ServerStatus>;
   metrics: Record<string, Metrics>;
+  http: Record<string, HttpResult[]>;
   sparks: Sparks;
   context: ContextUpdate;
   loaded: boolean;
@@ -67,6 +70,7 @@ export function appendSparks(prev: Sparks[string] | undefined, m: Metrics): Spar
 export const useStatus = create<StatusState>((set, get) => ({
   statuses: {},
   metrics: {},
+  http: {},
   sparks: {},
   context: { context: "unknown", tunnel: "unknown" },
   loaded: false,
@@ -82,12 +86,16 @@ export const useStatus = create<StatusState>((set, get) => ({
         })),
       ),
       on<ContextUpdate>("context:update", (context) => set({ context })),
+      on<HttpUpdate>("http:update", (update) =>
+        set((s) => ({ http: { ...s.http, [update.server_id]: update.checks } })),
+      ),
     ]);
     try {
       const snap = await invoke<MonitorSnapshot>("monitor_snapshot");
       set({
         statuses: Object.fromEntries(snap.statuses.map((s) => [s.server_id, s])),
         metrics: Object.fromEntries(snap.metrics.map((m) => [m.server_id, m.metrics])),
+        http: Object.fromEntries(snap.http.map((h) => [h.server_id, h.checks])),
         context: snap.context,
         loaded: true,
       });

@@ -2,6 +2,7 @@ import { StatusDot } from "./Status";
 import { t, type TKey } from "../i18n";
 import { stateKind, stateLabel } from "../lib/serverState";
 import { useStatus } from "../store/status";
+import { setVpn } from "../lib/wireguard";
 
 export function ServerStatusDot({ serverId }: { serverId: string }) {
   const state = useStatus((s) => s.statuses[serverId]?.state);
@@ -28,7 +29,19 @@ export function ContextBadge() {
   );
 }
 
-// WireGuard toggle is added in milestone 5.
 export function WireguardToggle() {
-  return null;
+  const state = useStatus((s) => s.context.tunnel);
+  return (
+    <button
+      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-surface-2"
+      onClick={() => void setVpn(state !== "up")}
+      title={state === "up" ? t("wg.stop") : t("wg.start")}
+    >
+      <StatusDot kind={state === "up" ? "ok" : "unknown"} label={state} />
+      <span className="text-xs flex-1 text-left">WireGuard</span>
+      <span className="text-[10px] mono text-faint">
+        {state === "up" ? t("wg.up") : state === "down" ? t("wg.down") : t("state.unknown")}
+      </span>
+    </button>
+  );
 }

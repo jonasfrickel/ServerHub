@@ -17,7 +17,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "gen:types": "cd src-tauri && cargo test --lib export_bindings"
+    "gen:types": "cd src-tauri && cargo test --lib export_bindings && cd .. && prettier --write --ignore-path /dev/null src/types/generated"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.1",

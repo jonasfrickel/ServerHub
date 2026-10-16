@@ -80,7 +80,7 @@ mod tests {
         let conf = dir.join("home.conf");
         std::fs::write(
             &conf,
-            "[Interface]\nPrivateKey = FAKE-KEY-FOR-TESTING\nAddress = 10.8.0.3/24\n",
+            "[Interface]\nPrivateKey = FAKE-KEY-FOR-TESTING\nAddress = 10.20.30.3/24\n",
         )
         .unwrap();
         WireguardSettings {
@@ -96,7 +96,7 @@ mod tests {
         let wg = settings(dir.path(), PrivilegeMode::Osascript);
         let p = MockPlatform::default();
         assert_eq!(status(&p, &wg).await, TunnelState::Down);
-        p.tunnel_addrs.lock().push("10.8.0.3".parse().unwrap());
+        p.tunnel_addrs.lock().push("10.20.30.3".parse().unwrap());
         assert_eq!(status(&p, &wg).await, TunnelState::Up);
         let none = WireguardSettings::default();
         assert_eq!(status(&p, &none).await, TunnelState::Unknown);

@@ -1,7 +1,11 @@
 import { pickUrl } from "./links";
 
-const ha = { url: null, lan_url: "http://192.168.2.65:8123", public_url: "https://ha.example.com" };
-const lanOnly = { url: null, lan_url: "http://192.168.2.65:9443", public_url: null };
+const ha = {
+  url: null,
+  lan_url: "http://192.168.56.10:8123",
+  public_url: "https://ha.example.com",
+};
+const lanOnly = { url: null, lan_url: "http://192.168.56.10:9443", public_url: null };
 
 describe("pickUrl", () => {
   it("prefers LAN at home and on VPN", () => {

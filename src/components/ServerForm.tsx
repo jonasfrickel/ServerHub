@@ -76,8 +76,23 @@ function SecretField({
           onChange={(e) => onChange(e.target.value)}
         />
         <span className={`text-[11px] whitespace-nowrap ${stored ? "text-ok" : "text-faint"}`}>
-          {stored ? `✓ ${t("common.stored")}` : t("common.notStored")}
+          {stored === true
+            ? `✓ ${t("common.stored")}`
+            : stored === false
+              ? t("common.notStored")
+              : t("common.notChecked")}
         </span>
+        {stored == null && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() =>
+              api.checkSecret(serverId, kind).catch((e) => toast("error", errorMessage(e)))
+            }
+          >
+            {t("common.checkKeychain")}
+          </button>
+        )}
         {stored && (
           <button
             type="button"

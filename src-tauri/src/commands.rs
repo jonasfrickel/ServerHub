@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
@@ -44,6 +44,22 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
     state.view()
 }
 
+/// Explicit user action only: checking stored credential presence may trigger
+/// the macOS Keychain unlock/access prompt.
+#[tauri::command]
+pub fn check_secret(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    kind: SecretKind,
+) -> Cmd<bool> {
+    state.server(&server_id)?;
+    let present = state.secrets.has(&server_id, kind)?;
+    state.cache_secret_status(&server_id, kind, present);
+    emit_config(&app);
+    Ok(present)
+}
+
 #[tauri::command]
 pub fn reload_config(app: AppHandle, state: State<'_, AppState>) -> Cmd<ConfigView> {
     state.reload_config()?;
@@ -57,12 +73,18 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> Cmd<ConfigView> {
+    crate::launcher::register(&app, &settings.launcher_shortcut)?;
     state.update_config(|c| {
         c.settings = settings;
         Ok(())
     })?;
     emit_config(&app);
     Ok(state.view())
+}
+
+#[tauri::command]
+pub fn show_launcher(app: AppHandle) {
+    crate::launcher::toggle(&app);
 }
 
 /// Create or update a server. `id` is immutable once created.
@@ -908,4 +930,46 @@ pub async fn sftp_download(
 #[tauri::command]
 pub fn sftp_cancel(state: State<'_, AppState>, transfer_id: String) -> bool {
     state.sftp.cancel(&transfer_id)
+}
+
+#[tauri::command]
+pub fn list_alerts(state: State<'_, AppState>) -> Cmd<Vec<crate::storage::alerts::AlertRecord>> {
+    state.db.list_alerts(1000)
+}
+
+#[tauri::command]
+pub fn clear_alerts(state: State<'_, AppState>) -> Cmd<usize> {
+    state.db.clear_alerts()
+}
+
+#[tauri::command]
+pub async fn wireguard_status(state: State<'_, AppState>) -> Cmd<crate::wireguard::TunnelState> {
+    let cfg = state.config();
+    Ok(crate::wireguard::status(state.platform.as_ref(), &cfg.settings.wireguard).await)
+}
+
+#[tauri::command]
+pub async fn wireguard_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    up: bool,
+) -> Cmd<crate::wireguard::TunnelState> {
+    let cfg = state.config();
+    let result = crate::wireguard::set(state.platform.as_ref(), &cfg.settings.wireguard, up).await;
+    state.db.audit(
+        None,
+        if up {
+            AuditAction::WireguardUp
+        } else {
+            AuditAction::WireguardDown
+        },
+        result.as_ref().ok().map(String::as_str),
+        if result.is_ok() { "ok" } else { "error" },
+        None,
+    );
+    result?;
+    let monitor = app.state::<std::sync::Arc<crate::monitor::Monitor>>();
+    monitor.kick_context();
+    monitor.refresh_all(false);
+    Ok(crate::wireguard::status(state.platform.as_ref(), &cfg.settings.wireguard).await)
 }

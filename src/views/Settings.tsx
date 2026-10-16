@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { Modal } from "../components/Modal";
 import { t, type TKey } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
@@ -100,6 +101,12 @@ export function SettingsView() {
   async function saveAll() {
     if (!s) return;
     try {
+      if (s.notifications.enabled && !(await isPermissionGranted())) {
+        const permission = await requestPermission();
+        if (permission !== "granted") {
+          toast("error", t("settings.notificationsDenied"));
+        }
+      }
       await api.saveSettings({
         ...s,
         network_exclude: exclude

@@ -4,16 +4,17 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * Error shape sent to the frontend.
  */
-export type UserError = { 
-/**
- * Stable machine-readable kind, used for i18n lookups (`error.<kind>`).
- */
-kind: string, 
-/**
- * Safe English fallback message.
- */
-message: string, 
-/**
- * Optional structured details (e.g. host key fingerprint). Never contains secrets.
- */
-details: JsonValue | null, };
+export type UserError = {
+  /**
+   * Stable machine-readable kind, used for i18n lookups (`error.<kind>`).
+   */
+  kind: string;
+  /**
+   * Safe English fallback message.
+   */
+  message: string;
+  /**
+   * Optional structured details (e.g. host key fingerprint). Never contains secrets.
+   */
+  details: JsonValue | null;
+};

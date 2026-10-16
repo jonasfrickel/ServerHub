@@ -2,4 +2,4 @@
 import type { ServerConfig } from "./ServerConfig";
 import type { Settings } from "./Settings";
 
-export type Config = { version: number, settings: Settings, servers: Array<ServerConfig>, };
+export type Config = { version: number; settings: Settings; servers: Array<ServerConfig> };

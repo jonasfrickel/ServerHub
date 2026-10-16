@@ -19,22 +19,22 @@ const server = {
   name: "Raspberry Pi",
   user: "jo",
   addresses: [
-    { type: "lan" as const, host: "192.168.2.65" },
-    { type: "wireguard" as const, host: "10.8.0.1" },
+    { type: "lan" as const, host: "192.168.56.10" },
+    { type: "wireguard" as const, host: "10.20.30.1" },
   ],
   links: [
     {
       name: "Portainer",
       icon: "🐳",
       url: null,
-      lan_url: "https://192.168.2.65:9443",
+      lan_url: "https://192.168.56.10:9443",
       public_url: null,
     },
     {
       name: "Home Assistant",
       icon: "🏠",
       url: null,
-      lan_url: "http://192.168.2.65:8123",
+      lan_url: "http://192.168.56.10:8123",
       public_url: "https://ha.example.com",
     },
   ],
@@ -43,7 +43,7 @@ const server = {
 const status: ServerStatus = {
   server_id: "pi",
   state: "online",
-  address: "192.168.2.65",
+  address: "192.168.56.10",
   address_type: "lan",
   icmp_ok: true,
   icmp_ms: 3.2,
@@ -120,7 +120,7 @@ describe("ServerCard", () => {
     renderCard();
     expect(screen.getByRole("heading", { name: "Raspberry Pi" })).toBeInTheDocument();
     expect(screen.getAllByText("Online").length).toBeGreaterThan(0);
-    expect(screen.getByText(/jo@192\.168\.2\.65/)).toBeInTheDocument();
+    expect(screen.getByText(/jo@192\.168\.56\.10/)).toBeInTheDocument();
     expect(screen.getByText("12 %")).toBeInTheDocument();
     expect(screen.getByText("72.3 °C")).toHaveClass("text-warn");
     expect(screen.getByText("12 running · 1 unhealthy · 2 stopped")).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("ServerCard", () => {
   it("opens context-aware links and triggers refresh", async () => {
     const props = renderCard();
     await userEvent.click(screen.getByRole("button", { name: /Home Assistant/ }));
-    expect(openUrl).toHaveBeenCalledWith("http://192.168.2.65:8123");
+    expect(openUrl).toHaveBeenCalledWith("http://192.168.56.10:8123");
     await userEvent.click(screen.getByRole("button", { name: "Refresh now" }));
     expect(props.onRefresh).toHaveBeenCalled();
   });

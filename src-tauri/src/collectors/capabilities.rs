@@ -40,6 +40,8 @@ pub struct CollectorHint {
 }
 
 pub fn script(wg_cmd: &str) -> String {
+    let wg_cmd =
+        super::wireguard::validated_command(wg_cmd).unwrap_or_else(|| "wg show all dump".into());
     format!(
         r#"export LC_ALL=C
 exec 2>/dev/null

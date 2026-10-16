@@ -36,7 +36,9 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn resolve(app: &AppHandle) -> AppResult<Self> {
         // Development/test override: keep everything under one directory.
-        if let Some(home) = std::env::var_os("SERVERHUB_HOME").filter(|v| !v.is_empty()) {
+        if cfg!(debug_assertions)
+            && let Some(home) = std::env::var_os("SERVERHUB_HOME").filter(|v| !v.is_empty())
+        {
             let base = PathBuf::from(home);
             return Ok(Self::from_dirs(
                 base.clone(),
@@ -99,11 +101,66 @@ pub struct ConfigView {
 #[ts(export)]
 pub struct SecretStatus {
     pub server_id: String,
-    pub has_password: bool,
-    pub has_passphrase: bool,
+    /// None means "not checked this run"; querying Keychain can show an OS prompt.
+    pub has_password: Option<bool>,
+    pub has_passphrase: Option<bool>,
 }
 
 impl AppState {
+    fn validate_loopback_config(config: &Config) -> AppResult<()> {
+        if config.settings.wireguard.conf_path.is_some()
+            || (!config.settings.wireguard.check_host.is_empty()
+                && !config
+                    .settings
+                    .wireguard
+                    .check_host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback()))
+        {
+            return Err(AppError::ConfigInvalid(
+                "Isolated development profiles cannot control a real VPN.".into(),
+            ));
+        }
+        for server in &config.servers {
+            if server.addresses.iter().any(|address| {
+                !address
+                    .host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+            }) {
+                return Err(AppError::ConfigInvalid(
+                    "Isolated development profiles accept only loopback server addresses.".into(),
+                ));
+            }
+            for check in &server.http_checks {
+                for url in [&check.url, &check.lan_url, &check.public_url]
+                    .into_iter()
+                    .flatten()
+                {
+                    let local = reqwest::Url::parse(url)
+                        .ok()
+                        .and_then(|url| url.host_str()?.parse::<std::net::IpAddr>().ok())
+                        .is_some_and(|ip| ip.is_loopback());
+                    if !local {
+                        return Err(AppError::ConfigInvalid(
+                            "Isolated development profiles accept only loopback HTTP checks."
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_isolated(config: &Config) -> AppResult<()> {
+        if cfg!(debug_assertions) && std::env::var_os("SERVERHUB_HOME").is_some() {
+            Self::validate_loopback_config(config)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn new(
         paths: AppPaths,
         secrets: Arc<dyn SecretStore>,
@@ -111,6 +168,7 @@ impl AppState {
     ) -> AppResult<Self> {
         std::fs::create_dir_all(&paths.data_dir)?;
         let outcome = config::load_or_create(&paths.config_file, None)?;
+        Self::ensure_isolated(&outcome.config)?;
         if outcome.created {
             tracing::info!("created config template at {}", paths.config_file.display());
         }
@@ -189,7 +247,22 @@ impl AppState {
         let target = self.target_for(&server)?;
         self.pool
             .get(server_id, target, force, || {
-                crate::ssh::build_auth(&server, |k| self.lookup_secret(&server.id, k))
+                crate::ssh::build_auth(&server, |k| {
+                    // Background polling must not unlock Keychain on startup.
+                    // A user-initiated connection can prompt once; subsequent
+                    // polls reuse the connection or cached credential state.
+                    if !force
+                        && self
+                            .session_secrets
+                            .read()
+                            .get(&secrets::account(&server.id, k))
+                            .is_none()
+                        && self.cached_secret_status(&server.id, k) != Some(true)
+                    {
+                        return Ok(None);
+                    }
+                    self.lookup_secret(&server.id, k)
+                })
             })
             .await
     }
@@ -207,6 +280,19 @@ impl AppState {
         let v = self.secrets.has(server_id, kind).unwrap_or(false);
         self.secret_flags.write().insert(key, v);
         v
+    }
+
+    pub fn cached_secret_status(&self, server_id: &str, kind: SecretKind) -> Option<bool> {
+        self.secret_flags
+            .read()
+            .get(&secrets::account(server_id, kind))
+            .copied()
+    }
+
+    pub fn cache_secret_status(&self, server_id: &str, kind: SecretKind, present: bool) {
+        self.secret_flags
+            .write()
+            .insert(secrets::account(server_id, kind), present);
     }
 
     pub fn get_secret(&self, server_id: &str, kind: SecretKind) -> AppResult<Option<SecretString>> {
@@ -248,8 +334,8 @@ impl AppState {
             .iter()
             .map(|s| SecretStatus {
                 server_id: s.id.clone(),
-                has_password: self.has_secret(&s.id, SecretKind::Password),
-                has_passphrase: self.has_secret(&s.id, SecretKind::Passphrase),
+                has_password: self.cached_secret_status(&s.id, SecretKind::Password),
+                has_passphrase: self.cached_secret_status(&s.id, SecretKind::Passphrase),
             })
             .collect();
         ConfigView {
@@ -268,6 +354,7 @@ impl AppState {
         let mut guard = self.config.write();
         let mut next = guard.clone();
         f(&mut next)?;
+        Self::ensure_isolated(&next)?;
         config::save(&self.paths.config_file, &next)?;
         self.pool.host_keys().set_system(system_known_hosts(&next));
         *guard = next.clone();
@@ -279,6 +366,7 @@ impl AppState {
     pub fn reload_config(&self) -> AppResult<()> {
         let current = self.config();
         let outcome = config::load_or_create(&self.paths.config_file, Some(current))?;
+        Self::ensure_isolated(&outcome.config)?;
         *self.config.write() = outcome.config;
         *self.config_error.write() = outcome.error;
         Ok(())
@@ -286,7 +374,9 @@ impl AppState {
 }
 
 fn system_known_hosts(cfg: &Config) -> Option<PathBuf> {
-    if cfg.settings.use_system_known_hosts {
+    if cfg!(debug_assertions) && std::env::var_os("SERVERHUB_HOME").is_some() {
+        None
+    } else if cfg.settings.use_system_known_hosts {
         dirs::home_dir().map(|h| h.join(".ssh").join("known_hosts"))
     } else {
         None
@@ -303,5 +393,83 @@ pub fn emit_config(app: &AppHandle) {
         let mon = app.state::<Arc<crate::monitor::Monitor>>();
         mon.kick_context();
         mon.refresh_all(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::MockPlatform;
+    use crate::secrets::SecretKind;
+
+    struct PromptingStore;
+
+    impl SecretStore for PromptingStore {
+        fn name(&self) -> &'static str {
+            "prompting-test"
+        }
+        fn get(&self, _: &str, _: SecretKind) -> AppResult<Option<SecretString>> {
+            panic!("view must not query the Keychain")
+        }
+        fn set(&self, _: &str, _: SecretKind, _: &SecretString) -> AppResult<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str, _: SecretKind) -> AppResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn config_view_never_queries_secret_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().to_path_buf();
+        let paths = AppPaths::from_dirs(base.clone(), base.clone(), base.join("logs"));
+        let state = AppState::new(
+            paths,
+            Arc::new(PromptingStore),
+            Arc::new(MockPlatform::default()),
+        )
+        .unwrap();
+        state
+            .update_config(|cfg| {
+                cfg.servers = config::parse(include_str!("../../config.example.yaml"))?.servers;
+                Ok(())
+            })
+            .unwrap();
+        let view = state.view();
+        assert_eq!(view.secrets.len(), 2);
+        assert!(view.secrets.iter().all(|s| s.has_password.is_none()));
+        state.cache_secret_status("pi", SecretKind::Passphrase, true);
+        assert_eq!(state.view().secrets[0].has_passphrase, Some(true));
+    }
+
+    #[test]
+    fn isolated_profile_rejects_non_loopback_servers_and_checks() {
+        let mut cfg = config::Config::default();
+        let mut server = config::parse(include_str!("../../config.example.yaml"))
+            .unwrap()
+            .servers[0]
+            .clone();
+        server.addresses = vec![config::Address {
+            kind: config::AddressType::Public,
+            host: "127.0.0.1".into(),
+        }];
+        server.http_checks.clear();
+        cfg.servers.push(server);
+        assert!(AppState::validate_loopback_config(&cfg).is_ok());
+        cfg.servers[0].addresses[0].host = "192.0.2.1".into();
+        assert!(AppState::validate_loopback_config(&cfg).is_err());
+        cfg.servers[0].addresses[0].host = "127.0.0.1".into();
+        cfg.servers[0].http_checks.push(config::HttpCheck {
+            name: "remote".into(),
+            url: Some("https://example.com".into()),
+            lan_url: None,
+            public_url: None,
+            expect: vec![],
+            timeout_s: 5,
+            ignore_tls_errors: false,
+            cert_warn_days: None,
+        });
+        assert!(AppState::validate_loopback_config(&cfg).is_err());
     }
 }

@@ -89,27 +89,30 @@ mod tests {
 
     #[test]
     fn pi_lan_and_wireguard() {
-        let pi = srv(true, &[(Lan, "192.168.2.65"), (Wireguard, "10.8.0.1")]);
-        assert_eq!(select_address(&pi, Home).unwrap().host, "192.168.2.65");
-        assert_eq!(select_address(&pi, Vpn).unwrap().host, "192.168.2.65");
+        let pi = srv(true, &[(Lan, "192.168.56.10"), (Wireguard, "10.20.30.1")]);
+        assert_eq!(select_address(&pi, Home).unwrap().host, "192.168.56.10");
+        assert_eq!(select_address(&pi, Vpn).unwrap().host, "192.168.56.10");
         assert!(select_address(&pi, Away).is_none());
         assert!(requires_vpn(&pi, Away));
-        assert_eq!(select_address(&pi, Unknown).unwrap().host, "192.168.2.65");
+        assert_eq!(select_address(&pi, Unknown).unwrap().host, "192.168.56.10");
     }
 
     #[test]
     fn vpn_falls_back_to_wireguard() {
-        let s = srv(true, &[(Wireguard, "10.8.0.1"), (Public, "203.0.113.5")]);
-        assert_eq!(select_address(&s, Vpn).unwrap().host, "10.8.0.1");
+        let s = srv(true, &[(Wireguard, "10.20.30.1"), (Public, "203.0.113.5")]);
+        assert_eq!(select_address(&s, Vpn).unwrap().host, "10.20.30.1");
         assert_eq!(select_address(&s, Away).unwrap().host, "203.0.113.5");
         assert_eq!(select_address(&s, Home).unwrap().host, "203.0.113.5");
     }
 
     #[test]
     fn away_uses_public() {
-        let s = srv(true, &[(Lan, "192.168.2.65"), (Public, "home.example.com")]);
+        let s = srv(
+            true,
+            &[(Lan, "192.168.56.10"), (Public, "home.example.com")],
+        );
         assert_eq!(select_address(&s, Away).unwrap().host, "home.example.com");
-        assert_eq!(select_address(&s, Home).unwrap().host, "192.168.2.65");
+        assert_eq!(select_address(&s, Home).unwrap().host, "192.168.56.10");
     }
 
     #[test]
@@ -118,10 +121,10 @@ mod tests {
         for ctx in [Home, Vpn, Away, Unknown] {
             assert_eq!(select_address(&oracle, ctx).unwrap().host, "203.0.113.10");
         }
-        let lan_only = srv(false, &[(Lan, "192.168.2.65")]);
+        let lan_only = srv(false, &[(Lan, "192.168.56.10")]);
         assert_eq!(
             select_address(&lan_only, Away).unwrap().host,
-            "192.168.2.65"
+            "192.168.56.10"
         );
     }
 }

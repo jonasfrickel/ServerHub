@@ -48,6 +48,8 @@ export const en = {
   "common.clear": "Clear",
   "common.stored": "stored in Keychain",
   "common.notStored": "not stored",
+  "common.notChecked": "not checked",
+  "common.checkKeychain": "Check Keychain",
   "common.retry": "Retry",
   "common.copy": "Copy",
 
@@ -161,6 +163,8 @@ export const en = {
   "settings.diskPct": "Disk (%)",
   "settings.cpuPct": "CPU (%, 3 polls)",
   "settings.notifications": "Notifications",
+  "settings.notificationsDenied":
+    "macOS notification permission was denied; alerts remain in the in-app history.",
   "settings.notif.enabled": "Enable notifications",
   "settings.notif.offline": "Server offline / recovered",
   "settings.notif.temperature": "Temperature",
@@ -286,6 +290,20 @@ export const en = {
   "tier.tcp": "SSH port",
   "tier.ssh": "SSH login",
   "wg.start": "Start WireGuard",
+  "wg.stop": "Stop WireGuard",
+  "wg.up": "Up",
+  "wg.down": "Down",
+  "wg.downTitle": "Stop WireGuard?",
+  "wg.downBody":
+    "This will disconnect the VPN. Servers that require the tunnel may become unreachable.",
+  "alerts.empty": "No notifications yet.",
+  "alerts.clear": "Clear notification history",
+  "alerts.clearConfirm": "Delete all saved notifications?",
+  "launcher.search": "Search servers, links, commands…",
+  "launcher.noResults": "No matches.",
+  "launcher.navigate": "navigate",
+  "launcher.open": "open",
+  "launcher.secondary": "secondary action",
 
   // card / metrics
   "metric.cpu": "CPU",

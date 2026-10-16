@@ -3,7 +3,8 @@
 //! - `home`: default gateway MAC equals the configured home router MAC, or (if
 //!   no tunnel is up) the probe server's LAN address answers on its SSH port
 //!   within 500 ms.
-//! - `vpn`: a WireGuard tunnel is up and the check host (e.g. 10.8.0.1) answers.
+//! - `vpn`: a WireGuard tunnel is up and the configured check host (or the
+//!   first configured WireGuard server address) answers.
 //! - `away`: otherwise.
 
 use std::time::Duration;
@@ -49,14 +50,20 @@ pub async fn detect(platform: &dyn Platform, cfg: &Config) -> (NetworkContext, T
     }
 
     let tunnel_up = tunnel == TunnelState::Up;
-    let vpn_host_ok = if tunnel_up && !s.wireguard.check_host.is_empty() {
-        checks::tcp(&s.wireguard.check_host, 22, Duration::from_secs(1))
+    let vpn_host = if s.wireguard.check_host.is_empty() {
+        cfg.servers
+            .iter()
+            .flat_map(|server| &server.addresses)
+            .find(|addr| addr.kind == AddressType::Wireguard)
+            .map(|addr| addr.host.as_str())
+    } else {
+        Some(s.wireguard.check_host.as_str())
+    };
+    let vpn_host_ok = if let Some(host) = vpn_host.filter(|_| tunnel_up) {
+        checks::tcp(host, 22, Duration::from_secs(1))
             .await
             .is_some()
-            || platform
-                .ping(&s.wireguard.check_host, Duration::from_secs(1))
-                .await
-                .is_some()
+            || platform.ping(host, Duration::from_secs(1)).await.is_some()
     } else {
         false
     };

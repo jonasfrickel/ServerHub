@@ -5,4 +5,20 @@ import type { CollectorHint } from "./CollectorHint";
 import type { ServerState } from "./ServerState";
 import type { UserError } from "./UserError";
 
-export type ServerStatus = { server_id: string, state: ServerState, address: string | null, address_type: AddressType | null, icmp_ok: boolean | null, icmp_ms: number | null, tcp_ok: boolean | null, ssh_ok: boolean | null, ssh_error: UserError | null, last_poll: number | null, last_ok: number | null, consecutive_failures: number, capabilities: Capabilities | null, hints: Array<CollectorHint>, interval_s: number, };
+export type ServerStatus = {
+  server_id: string;
+  state: ServerState;
+  address: string | null;
+  address_type: AddressType | null;
+  icmp_ok: boolean | null;
+  icmp_ms: number | null;
+  tcp_ok: boolean | null;
+  ssh_ok: boolean | null;
+  ssh_error: UserError | null;
+  last_poll: number | null;
+  last_ok: number | null;
+  consecutive_failures: number;
+  capabilities: Capabilities | null;
+  hints: Array<CollectorHint>;
+  interval_s: number;
+};
