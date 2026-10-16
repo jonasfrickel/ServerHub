@@ -150,13 +150,13 @@ impl From<&AppError> for UserError {
             ),
             AppError::Connection(m) => ("connection", format!("Connection failed: {m}"), None),
             AppError::Ssh(_) => ("ssh", "SSH protocol error.".into(), None),
-            AppError::Sftp(m) => ("sftp", format!("SFTP error: {m}"), None),
+            AppError::Sftp(_) => ("sftp", "SFTP operation failed.".into(), None),
             AppError::Database(_) => ("database", "Local database error.".into(), None),
             AppError::Platform(m) => ("platform", m.clone(), None),
-            AppError::FileExists(p) => (
+            AppError::FileExists(_) => (
                 "file_exists",
-                format!("'{p}' already exists."),
-                Some(serde_json::json!({ "path": p })),
+                "The target file already exists.".into(),
+                None,
             ),
             AppError::Cancelled => ("cancelled", "Cancelled.".into(), None),
             AppError::Timeout => ("timeout", "The operation timed out.".into(), None),

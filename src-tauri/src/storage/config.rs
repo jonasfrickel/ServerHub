@@ -444,6 +444,8 @@ fn is_http_url(s: &str) -> bool {
         && url.host_str().is_some()
         && url.username().is_empty()
         && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 fn is_single_line(s: &str) -> bool {
@@ -599,7 +601,9 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<String>> {
             }
             for u in urls {
                 if !is_http_url(u) {
-                    errs.push(format!("{hp}: '{u}' is not a valid http(s) URL"));
+                    errs.push(format!(
+                        "{hp}: invalid http(s) URL (no credentials or query allowed)"
+                    ));
                 }
             }
             if h.timeout_s == 0 || h.timeout_s > 120 {
@@ -623,7 +627,9 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<String>> {
             }
             for u in urls {
                 if !is_http_url(u) {
-                    errs.push(format!("{lp}: '{u}' is not a valid http(s) URL"));
+                    errs.push(format!(
+                        "{lp}: invalid http(s) URL (no credentials or query allowed)"
+                    ));
                 }
             }
         }
@@ -967,6 +973,23 @@ mod tests {
         });
         cfg.servers.push(s);
         assert!(validate(&cfg).unwrap_err().join("").contains("http(s) URL"));
+    }
+
+    #[test]
+    fn rejects_embedded_url_credentials_without_reflecting_them() {
+        let mut cfg = Config::default();
+        let mut s = server("a");
+        s.links.push(Link {
+            name: "unsafe".into(),
+            icon: None,
+            url: Some("https://example.com/?token=FAKE-KEY-FOR-TESTING".into()),
+            lan_url: None,
+            public_url: None,
+        });
+        cfg.servers.push(s);
+        let errors = validate(&cfg).unwrap_err().join(" ");
+        assert!(errors.contains("invalid http(s) URL"));
+        assert!(!errors.contains("FAKE-KEY-FOR-TESTING"));
     }
 
     #[test]
