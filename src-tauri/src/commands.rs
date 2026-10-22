@@ -16,6 +16,100 @@ use crate::storage::config::{self, ImportMode, ImportPreview, ServerConfig, Sett
 
 type Cmd<T> = Result<T, AppError>;
 
+#[tauri::command]
+pub async fn synchronize_config(
+    state: State<'_, AppState>,
+) -> Cmd<crate::config_sync::ConfigSyncResult> {
+    let config = state.config();
+    let data_dir = state.paths.data_dir.clone();
+    let sync = state.config_sync.clone();
+    tauri::async_runtime::spawn_blocking(move || sync.synchronize(&config, &data_dir))
+        .await
+        .map_err(|_| AppError::ConfigIo("Configuration synchronization failed.".into()))?
+}
+
+#[tauri::command]
+pub async fn unlock_credentials(state: State<'_, AppState>) -> Cmd<bool> {
+    let settings = state.config().settings;
+    if !settings.require_device_auth {
+        return Ok(true);
+    }
+    let reason = match settings.language {
+        config::Language::En => "Access saved ServerHub credentials",
+        config::Language::De => "Auf gespeicherte ServerHub-Zugangsdaten zugreifen",
+    };
+    state.device_auth.authenticate(reason.into()).await
+}
+
+#[tauri::command]
+pub fn lock_credentials(state: State<'_, AppState>) {
+    state.device_auth.lock();
+    state.clear_cached_secrets();
+}
+
+#[tauri::command]
+pub async fn unlock_vault(state: State<'_, AppState>) -> Cmd<bool> {
+    let settings = state.config().settings;
+    if settings.secret_provider != config::SecretProvider::Bitwarden {
+        return Err(AppError::InvalidInput(
+            "Select Bitwarden in Settings first.".into(),
+        ));
+    }
+    state.secret_store();
+    #[cfg(not(target_os = "macos"))]
+    return Err(AppError::Platform(
+        "Native vault unlocking requires macOS.".into(),
+    ));
+    #[cfg(target_os = "macos")]
+    {
+        let (message, cancel, unlock) = match settings.language {
+            config::Language::En => ("Bitwarden master password", "Cancel", "Unlock"),
+            config::Language::De => ("Bitwarden-Masterpasswort", "Abbrechen", "Entsperren"),
+        };
+        let script = crate::secrets::BitwardenStore::UNLOCK_SCRIPT;
+        let output = crate::platform::run_command(
+            "/usr/bin/osascript",
+            &["-e", script, message, cancel, unlock],
+            std::time::Duration::from_secs(300),
+        )
+        .await?;
+        if output.status != 0 {
+            return Ok(false);
+        }
+        let mut password = output.stdout;
+        while password.ends_with(['\n', '\r']) {
+            password.pop();
+        }
+        let password = SecretString::new(password);
+        if password.is_empty() {
+            return Ok(false);
+        }
+        let current = state.config().settings;
+        if current.secret_provider != settings.secret_provider
+            || current.bitwarden_cli != settings.bitwarden_cli
+        {
+            return Err(AppError::Cancelled);
+        }
+        let store = state.bitwarden.clone();
+        tauri::async_runtime::spawn_blocking(move || store.unlock(&password))
+            .await
+            .map_err(|_| AppError::Secret("Vault unlock failed.".into()))??;
+        state.clear_cached_secrets();
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+pub async fn lock_vault(state: State<'_, AppState>) -> Cmd<()> {
+    let store = state.bitwarden.clone();
+    tauri::async_runtime::spawn_blocking(move || store.lock())
+        .await
+        .map_err(|_| AppError::Secret("Vault lock failed.".into()))?;
+    state.clear_cached_secrets();
+    state.device_auth.lock();
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 pub struct AppInfo {
@@ -34,7 +128,7 @@ pub fn get_app_info(state: State<'_, AppState>) -> AppInfo {
         config_path: state.paths.config_file.display().to_string(),
         data_dir: state.paths.data_dir.display().to_string(),
         log_dir: state.paths.log_dir.display().to_string(),
-        secret_store: state.secrets.name().into(),
+        secret_store: state.secret_store().name().into(),
         platform: std::env::consts::OS.into(),
     }
 }
@@ -47,14 +141,18 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
 /// Explicit user action only: checking stored credential presence may trigger
 /// the macOS Keychain unlock/access prompt.
 #[tauri::command]
-pub fn check_secret(
+pub async fn check_secret(
     app: AppHandle,
     state: State<'_, AppState>,
     server_id: String,
     kind: SecretKind,
 ) -> Cmd<bool> {
     state.server(&server_id)?;
-    let present = state.secrets.has(&server_id, kind)?;
+    let store = state.secret_store();
+    let lookup_id = server_id.clone();
+    let present = tauri::async_runtime::spawn_blocking(move || store.has(&lookup_id, kind))
+        .await
+        .map_err(|_| AppError::Secret("Credential lookup failed.".into()))??;
     state.cache_secret_status(&server_id, kind, present);
     emit_config(&app);
     Ok(present)
@@ -73,6 +171,14 @@ pub fn save_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> Cmd<ConfigView> {
+    let current = state.config().settings;
+    if current.require_device_auth
+        && (!settings.require_device_auth
+            || current.secret_provider != settings.secret_provider
+            || current.bitwarden_cli != settings.bitwarden_cli)
+    {
+        state.device_auth.ensure_unlocked()?;
+    }
     crate::launcher::register(&app, &settings.launcher_shortcut)?;
     state.update_config(|c| {
         c.settings = settings;
@@ -85,6 +191,37 @@ pub fn save_settings(
 #[tauri::command]
 pub fn show_launcher(app: AppHandle) {
     crate::launcher::toggle(&app);
+}
+
+#[tauri::command]
+pub fn show_main_window(app: AppHandle) {
+    crate::tray::show_main(&app);
+}
+
+#[tauri::command]
+pub fn upsert_link(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    link: config::Link,
+    server_id: Option<String>,
+    previous: Option<config::LinkLocation>,
+) -> Cmd<ConfigView> {
+    state.update_config(|config| {
+        config::upsert_link(config, link, server_id.as_deref(), previous.as_ref())
+    })?;
+    emit_config(&app);
+    Ok(state.view())
+}
+
+#[tauri::command]
+pub fn delete_link(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    location: config::LinkLocation,
+) -> Cmd<ConfigView> {
+    state.update_config(|config| config::remove_link(config, &location))?;
+    emit_config(&app);
+    Ok(state.view())
 }
 
 /// Create or update a server. `id` is immutable once created.
@@ -127,6 +264,9 @@ pub async fn delete_server(
 ) -> Cmd<ConfigView> {
     state.update_config(|c| {
         let before = c.servers.len();
+        if let Some(server) = c.servers.iter().find(|server| server.id == id) {
+            c.links.extend(server.links.iter().cloned());
+        }
         c.servers.retain(|s| s.id != id);
         if c.servers.len() == before {
             return Err(AppError::NotFound(id.clone()));
@@ -930,6 +1070,24 @@ pub async fn sftp_download(
 #[tauri::command]
 pub fn sftp_cancel(state: State<'_, AppState>, transfer_id: String) -> bool {
     state.sftp.cancel(&transfer_id)
+}
+
+#[tauri::command]
+pub async fn sftp_drag_out(
+    window: tauri::WebviewWindow,
+    server_id: String,
+    remote_path: String,
+    is_directory: Option<bool>,
+    on_event: Channel<TransferEvent>,
+) -> Cmd<String> {
+    crate::ssh::drag::start(
+        window,
+        server_id,
+        remote_path,
+        is_directory.unwrap_or(false),
+        on_event,
+    )
+    .await
 }
 
 #[tauri::command]

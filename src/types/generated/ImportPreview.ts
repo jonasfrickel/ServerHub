@@ -5,4 +5,5 @@ export type ImportPreview = {
   updated: Array<string>;
   removed: Array<string>;
   settings_changed: boolean;
+  links_changed: boolean;
 };

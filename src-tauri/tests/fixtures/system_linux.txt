@@ -1,0 +1,9 @@
+@@SECTION:uptime@@
+172800.25 597000.11
+@@SECTION:load_average@@
+0.25 1.50 2.75 2/271 4321
+@@SECTION:security_updates@@
+26 updates can be applied immediately.
+6 of these updates are standard security updates.
+updated_at=1800000000
+@@END@@

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serverhub_lib::error::AppError;
 use serverhub_lib::secrets::SecretString;
-use serverhub_lib::ssh::auth::{AuthMethod, KeyAuth, PasswordAuth, load_private_key};
+use serverhub_lib::ssh::auth::{AgentAuth, AuthMethod, KeyAuth, PasswordAuth, load_private_key};
 use serverhub_lib::ssh::connection::{Connection, Target};
 use serverhub_lib::ssh::host_keys::HostKeyStore;
 use serverhub_lib::ssh::pool::Pool;
@@ -189,6 +189,62 @@ async fn key_auth_all_algorithms() {
 
 #[tokio::test]
 #[ignore]
+async fn isolated_agent_authentication_and_identity_selection() {
+    let e = require_env!();
+    let (_store_dir, store) = trusted_store(&e).await;
+    let agent_dir = tempfile::tempdir().unwrap();
+    let socket = agent_dir.path().join("agent.sock");
+    let mut daemon = tokio::process::Command::new("/usr/bin/ssh-agent")
+        .args(["-D", "-a"])
+        .arg(&socket)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut agent = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(agent) = russh::keys::agent::client::AgentClient::connect_uds(&socket).await {
+                break agent;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("isolated SSH agent must start");
+    let mut auth = AgentAuth {
+        public_key: None,
+        socket_path: Some(socket),
+    };
+    let (error, _) = Connection::connect(target(&e, "keyuser"), store.clone(), &auth)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, AppError::InvalidInput(_)), "{error:?}");
+
+    for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+        let key = load_private_key(&e.key_dir.join(name), None).unwrap();
+        agent.add_identity(&key, &[]).await.unwrap();
+        auth.public_key = Some(key.public_key().clone());
+        let conn = Connection::connect(target(&e, "keyuser"), store.clone(), &auth)
+            .await
+            .map_err(|error| error.0)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let output = conn.exec("id -un", Duration::from_secs(5)).await.unwrap();
+        assert_eq!(output.stdout.trim(), "keyuser");
+        conn.close().await;
+    }
+    auth.public_key = None;
+    let (error, _) = Connection::connect(target(&e, "keyuser"), store, &auth)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, AppError::InvalidInput(_)), "{error:?}");
+    daemon.kill().await.unwrap();
+    daemon.wait().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore]
 async fn passphrase_protected_key() {
     let e = require_env!();
     let (_d, store) = trusted_store(&e).await;
@@ -260,12 +316,67 @@ async fn pool_reuses_connection_and_blocks_after_auth_failure() {
         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         bad()
     };
-    let err = pool
-        .get("bad", target(&e, "pwuser"), false, counting)
+    for force in [false, true] {
+        let err = pool
+            .get("bad", target(&e, "pwuser"), force, counting)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::AuthFailed));
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    pool.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn pool_blocks_interrupted_auth_until_explicit_reset() {
+    struct InterruptedAuth;
+
+    #[async_trait::async_trait]
+    impl AuthMethod for InterruptedAuth {
+        fn kind(&self) -> &'static str {
+            "password"
+        }
+
+        async fn authenticate(
+            &self,
+            _handle: &mut russh::client::Handle<serverhub_lib::ssh::client::ClientHandler>,
+            _user: &str,
+        ) -> Result<(), AppError> {
+            Err(AppError::Timeout)
+        }
+    }
+
+    let env = require_env!();
+    let (_dir, store) = trusted_store(&env).await;
+    let pool = Pool::new(store);
+    let error = pool
+        .get("interrupted", target(&env, "pwuser"), false, || {
+            Ok(Box::new(InterruptedAuth))
+        })
         .await
         .unwrap_err();
-    assert!(matches!(err, AppError::AuthFailed));
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(matches!(error, AppError::AuthInterrupted));
+    for force in [false, true] {
+        let error = pool
+            .get("interrupted", target(&env, "pwuser"), force, || {
+                panic!("interrupted authentication must stay blocked")
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::AuthInterrupted));
+    }
+    pool.reset("interrupted").await;
+    let conn = pool
+        .get("interrupted", target(&env, "pwuser"), true, || {
+            Ok(Box::new(PasswordAuth {
+                password: SecretString::new(env.password.clone()),
+            }))
+        })
+        .await
+        .unwrap();
+    let output = conn.exec("id -un", Duration::from_secs(5)).await.unwrap();
+    assert_eq!(output.stdout.trim(), "pwuser");
     pool.shutdown().await;
 }
 
@@ -313,6 +424,12 @@ async fn metrics_script_end_to_end_with_fake_tools() {
     assert!(m.cpu_pct.is_some(), "cpu delta after 2 polls");
     assert!(m.cores.unwrap() >= 1);
     assert!(m.memory.is_some());
+    assert!(m.uptime_s.is_some_and(|uptime| uptime > 0.0));
+    assert!(m.load_average.is_some());
+    assert!(
+        m.security_updates.is_none(),
+        "test sshd has no update-notifier report"
+    );
     assert_eq!(m.temperature_c, Some(47.2), "fake vcgencmd");
     assert!(m.root_disk().is_some());
     assert!(m.network.is_some());
@@ -434,6 +551,114 @@ async fn pty_shell_roundtrip_and_resize() {
     .expect("shell did not echo");
     assert!(output.contains("SERVERHUB_PTY_OK"));
     mgr.close(&info.session_id).unwrap();
+    conn.close().await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn sftp_recursive_download_preserves_structure_and_destinations() {
+    use serverhub_lib::ssh::sftp::{self, SftpManager};
+    use std::sync::atomic::AtomicBool;
+
+    let env = require_env!();
+    let (_store_dir, store) = trusted_store(&env).await;
+    let auth = key_auth(&env, "id_ed25519", None).unwrap();
+    let conn = Connection::connect(target(&env, "keyuser"), store, &auth)
+        .await
+        .map_err(|error| error.0)
+        .unwrap();
+    let manager = SftpManager::default();
+    let session = manager.session("recursive", &conn).await.unwrap();
+    let home = sftp::home(&session).await.unwrap();
+    let remote = sftp::mkdir(&session, &home, &format!("tree-{}", uuid::Uuid::new_v4()))
+        .await
+        .unwrap();
+    let nested = sftp::mkdir(&session, &remote, "nested").await.unwrap();
+    sftp::mkdir(&session, &remote, "empty").await.unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let source = local.path().join("source.txt");
+    std::fs::write(&source, b"recursive SFTP").unwrap();
+    let cancel = AtomicBool::new(false);
+    for dir in [&remote, &nested] {
+        sftp::upload(
+            &session,
+            &source,
+            &sftp::join_remote(dir, "report.txt"),
+            false,
+            &cancel,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+    }
+    let destination = local.path().join("download");
+    assert_eq!(
+        sftp::download(&session, &remote, &destination, &cancel, &|_| {})
+            .await
+            .unwrap(),
+        28
+    );
+    assert_eq!(
+        std::fs::read(destination.join("report.txt")).unwrap(),
+        b"recursive SFTP"
+    );
+    assert_eq!(
+        std::fs::read(destination.join("nested/report.txt")).unwrap(),
+        b"recursive SFTP"
+    );
+    assert!(destination.join("empty").is_dir());
+    assert!(
+        sftp::download(&session, &remote, &destination, &cancel, &|_| {})
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(destination.join("report.txt")).unwrap(),
+        b"recursive SFTP"
+    );
+    let cancelled = local.path().join("cancelled");
+    assert!(matches!(
+        sftp::download(
+            &session,
+            &remote,
+            &cancelled,
+            &AtomicBool::new(true),
+            &|_| {}
+        )
+        .await,
+        Err(AppError::Cancelled)
+    ));
+    assert!(!cancelled.exists());
+    let partial = local.path().join("partial");
+    let interrupt = AtomicBool::new(false);
+    let stop_after_data = |event| {
+        if matches!(event, sftp::TransferEvent::Progress { bytes, .. } if bytes > 0.0) {
+            interrupt.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    assert!(matches!(
+        sftp::download(&session, &remote, &partial, &interrupt, &stop_after_data).await,
+        Err(AppError::Cancelled)
+    ));
+    assert!(
+        !partial.exists(),
+        "cancelled folder contents must be removed"
+    );
+    session
+        .symlink("/etc/passwd", format!("{remote}/outside"))
+        .await
+        .unwrap();
+    let blocked = local.path().join("blocked");
+    assert!(matches!(
+        sftp::download(&session, &remote, &blocked, &cancel, &|_| {}).await,
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(
+        !blocked.exists(),
+        "symlinks must be rejected before creating the local folder"
+    );
+    sftp::delete(&session, &remote).await.unwrap();
+    manager.drop_session("recursive").await;
     conn.close().await;
 }
 

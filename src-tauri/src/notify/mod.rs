@@ -11,10 +11,11 @@ use ts_rs::TS;
 
 use crate::checks::http::HttpResult;
 use crate::collectors::Metrics;
+use crate::i18n::{Text, text};
 use crate::monitor::{ServerState, ServerStatus};
 use crate::state::AppState;
 use crate::storage::alerts::{AlertRecord, Severity};
-use crate::storage::config::ServerConfig;
+use crate::storage::config::{Language, ServerConfig};
 use crate::storage::db::now_ms;
 use crate::wireguard::TunnelState;
 
@@ -81,21 +82,47 @@ pub fn advance(
     }
 }
 
+fn notification_content(
+    language: Language,
+    candidate: AlertCandidate,
+    recovery: bool,
+) -> (String, String, Severity) {
+    if recovery {
+        (
+            format!("{}: {}", text(language, Text::Recovered), candidate.title),
+            candidate.body,
+            Severity::Info,
+        )
+    } else {
+        (candidate.title, candidate.body, candidate.severity)
+    }
+}
+
+fn threshold_message(language: Language, metric: Text, value: f64, threshold: f64) -> String {
+    let unit = if matches!(metric, Text::Temperature) {
+        "\u{b0}C"
+    } else {
+        "%"
+    };
+    format!(
+        "{}: {value:.1} {unit} ({}: {threshold:.1} {unit})",
+        text(language, metric),
+        text(language, Text::Threshold)
+    )
+}
+
 fn emit_candidate(app: &AppHandle, c: AlertCandidate) {
     let state = app.state::<AppState>();
     let engine = app.state::<Arc<AlertEngine>>();
-    let opts = state.config.read().settings.notifications.clone();
+    let settings = state.config.read().settings.clone();
+    let opts = &settings.notifications;
     if !opts.enabled {
         return;
     }
     if let Some((c, recovery)) =
         advance(&engine, c, now_ms(), i64::from(opts.debounce_min) * 60_000)
     {
-        let (title, body, severity) = if recovery {
-            (format!("Recovered: {}", c.title), c.body, Severity::Info)
-        } else {
-            (c.title, c.body, c.severity)
-        };
+        let (title, body, severity) = notification_content(settings.language, c.clone(), recovery);
         if let Ok(id) = state.db.insert_alert(
             c.server_id.as_deref(),
             &c.key,
@@ -155,6 +182,7 @@ pub fn evaluate(
         return;
     }
     let opts = &settings.notifications;
+    let language = settings.language;
     let name = &server.name;
     if opts.offline && status.state != ServerState::RequiresVpn {
         emit_candidate(
@@ -164,11 +192,12 @@ pub fn evaluate(
                 "offline".into(),
                 format!("{name} offline"),
                 format!(
-                    "Server {name} is {}",
+                    "{} {name}: {}",
+                    text(language, Text::Server),
                     if status.state == ServerState::Offline {
-                        "offline"
+                        text(language, Text::Offline)
                     } else {
-                        "reachable"
+                        text(language, Text::Reachable)
                     }
                 ),
                 status.state == ServerState::Offline,
@@ -183,6 +212,7 @@ pub fn evaluate(
             (
                 opts.temperature,
                 "temperature",
+                Text::Temperature,
                 m.temperature_c,
                 server.alerts.temp_c.unwrap_or(th.temp_c),
                 1,
@@ -190,6 +220,7 @@ pub fn evaluate(
             (
                 opts.ram,
                 "ram",
+                Text::Ram,
                 m.memory.as_ref().map(|v| v.pct),
                 server.alerts.ram_pct.unwrap_or(th.ram_pct),
                 1,
@@ -197,20 +228,21 @@ pub fn evaluate(
             (
                 opts.cpu,
                 "cpu",
+                Text::Cpu,
                 m.cpu_pct,
                 server.alerts.cpu_pct.unwrap_or(th.cpu_pct),
                 3,
             ),
         ];
-        for (enabled, kind, value, threshold, required) in checks {
+        for (enabled, kind, label, value, threshold, required) in checks {
             if enabled && let Some(value) = value {
                 emit_candidate(
                     app,
                     candidate(
                         server,
                         kind.into(),
-                        format!("{name}: {kind}"),
-                        format!("{kind}: {value:.1} (threshold: {threshold:.1})"),
+                        format!("{name}: {}", text(language, label)),
+                        threshold_message(language, label, value, threshold),
                         value > threshold,
                         required,
                         Severity::Warning,
@@ -226,10 +258,14 @@ pub fn evaluate(
                     candidate(
                         server,
                         format!("disk:{}", d.mount),
-                        format!("{name}: disk {}", d.mount),
+                        format!("{name}: {} {}", text(language, Text::Disk), d.mount),
                         format!(
-                            "Disk {}: {:.1}% used (threshold: {threshold:.0}%)",
-                            d.mount, d.pct
+                            "{} {}: {:.1}% {} ({}: {threshold:.0}%)",
+                            text(language, Text::Disk),
+                            d.mount,
+                            d.pct,
+                            text(language, Text::Used),
+                            text(language, Text::Threshold)
                         ),
                         d.pct > threshold,
                         1,
@@ -246,9 +282,10 @@ pub fn evaluate(
                 candidate(
                     server,
                     "throttling".into(),
-                    format!("{name}: Pi throttling"),
+                    format!("{name}: {}", text(language, Text::Throttling)),
                     format!(
-                        "Pi under-voltage or throttling currently active (flags: 0x{:x})",
+                        "{} (0x{:x})",
+                        text(language, Text::ThrottlingBody),
                         t.raw & 0xf
                     ),
                     t.any_now(),
@@ -291,7 +328,7 @@ pub fn evaluate(
                         candidate(
                             server,
                             format!("container:{}", c.name),
-                            format!("{name}: unhealthy container"),
+                            format!("{name}: {}", text(language, Text::UnhealthyContainer)),
                             c.name.clone(),
                             c.health == crate::collectors::ContainerHealth::Unhealthy,
                             1,
@@ -310,7 +347,7 @@ pub fn evaluate(
                             candidate(
                                 server,
                                 format!("exited:{}", c.name),
-                                format!("{name}: container exited"),
+                                format!("{name}: {}", text(language, Text::ContainerExited)),
                                 c.name.clone(),
                                 c.state != "running",
                                 1,
@@ -330,9 +367,9 @@ pub fn evaluate(
                     server,
                     format!("http:{}", h.name),
                     format!("{name}: HTTP {}", h.name),
-                    h.error
-                        .clone()
-                        .unwrap_or_else(|| format!("HTTP status {:?}", h.status)),
+                    h.error.clone().unwrap_or_else(|| {
+                        format!("{} {:?}", text(language, Text::HttpStatus), h.status)
+                    }),
                     !h.ok && h.url.is_some(),
                     2,
                     Severity::Warning,
@@ -350,8 +387,8 @@ pub fn evaluate(
                     candidate(
                         server,
                         format!("cert:{}", h.name),
-                        format!("{name}: TLS certificate expires"),
-                        format!("{}: {days} days remaining", h.name),
+                        format!("{name}: {}", text(language, Text::TlsExpires)),
+                        format!("{}: {days} {}", h.name, text(language, Text::DaysRemaining)),
                         days < i64::from(threshold),
                         1,
                         Severity::Warning,
@@ -363,14 +400,8 @@ pub fn evaluate(
 }
 
 pub fn tunnel_changed(app: &AppHandle, prev: TunnelState, now: TunnelState) {
-    let enabled = app
-        .state::<AppState>()
-        .config
-        .read()
-        .settings
-        .notifications
-        .wireguard;
-    if !enabled || prev == TunnelState::Unknown {
+    let settings = app.state::<AppState>().config.read().settings.clone();
+    if !settings.notifications.wireguard || prev == TunnelState::Unknown {
         return;
     }
     emit_candidate(
@@ -378,8 +409,16 @@ pub fn tunnel_changed(app: &AppHandle, prev: TunnelState, now: TunnelState) {
         AlertCandidate {
             server_id: None,
             key: "local:wireguard".into(),
-            title: "WireGuard tunnel dropped".into(),
-            body: "The local WireGuard tunnel is down.".into(),
+            title: text(settings.language, Text::TunnelDropped).into(),
+            body: text(
+                settings.language,
+                if now == TunnelState::Up {
+                    Text::TunnelRestored
+                } else {
+                    Text::TunnelDown
+                },
+            )
+            .into(),
             failing: prev == TunnelState::Up && now == TunnelState::Down,
             required: 1,
             severity: Severity::Critical,
@@ -401,6 +440,26 @@ mod tests {
             required,
             severity: Severity::Critical,
         }
+    }
+
+    #[test]
+    fn notifications_localize_thresholds_and_recovery_without_changing_rules() {
+        assert_eq!(
+            threshold_message(Language::De, Text::Temperature, 75.0, 70.0),
+            "Temperatur: 75.0 \u{b0}C (Grenzwert: 70.0 \u{b0}C)"
+        );
+        assert_eq!(
+            threshold_message(Language::En, Text::Cpu, 95.0, 90.0),
+            "CPU: 95.0 % (threshold: 90.0 %)"
+        );
+        let candidate = c(false, 2);
+        let (title, body, severity) = notification_content(Language::De, candidate.clone(), true);
+        assert_eq!(title, "Wiederhergestellt: offline");
+        assert_eq!(body, candidate.body);
+        assert_eq!(severity, Severity::Info);
+        let (title, _, severity) = notification_content(Language::En, candidate, false);
+        assert_eq!(title, "offline");
+        assert_eq!(severity, Severity::Critical);
     }
 
     #[test]

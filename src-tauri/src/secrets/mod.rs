@@ -6,11 +6,13 @@
 //! frontend.
 
 mod bitwarden;
+mod device_auth;
 #[cfg(target_os = "macos")]
 mod keychain;
 mod memory;
 
 pub use bitwarden::BitwardenStore;
+pub use device_auth::DeviceAuth;
 #[cfg(target_os = "macos")]
 pub use keychain::KeychainStore;
 pub use memory::MemoryStore;

@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod client;
 pub mod connection;
+pub mod drag;
 pub mod host_keys;
 pub mod pool;
 pub mod pty;
@@ -10,7 +11,7 @@ pub mod sftp;
 pub mod ssh_config;
 pub mod watcher;
 
-use auth::{AuthMethod, KeyAuth, PasswordAuth, load_private_key, resolve_key_path};
+use auth::{AgentAuth, AuthMethod, KeyAuth, PasswordAuth, load_private_key, resolve_key_path};
 
 use crate::error::{AppError, AppResult};
 use crate::secrets::{SecretKind, SecretString};
@@ -46,6 +47,24 @@ pub fn build_auth(
             };
             Ok(Box::new(KeyAuth::new(key)))
         }
+        AuthKind::Agent => {
+            let public_key = server
+                .key_path
+                .as_deref()
+                .filter(|path| !path.is_empty())
+                .map(|path| {
+                    russh::keys::load_public_key(resolve_key_path(path)).map_err(|_| {
+                        AppError::InvalidInput(
+                            "The agent identity must be an OpenSSH public key file (.pub).".into(),
+                        )
+                    })
+                })
+                .transpose()?;
+            Ok(Box::new(AgentAuth {
+                public_key,
+                socket_path: None,
+            }))
+        }
     }
 }
 
@@ -65,14 +84,25 @@ pub fn external_ssh_argv(
         argv.push("-p".into());
         argv.push(target.port.to_string());
     }
-    if server.auth == AuthKind::Key
+    if matches!(server.auth, AuthKind::Key | AuthKind::Agent)
         && let Some(k) = server.key_path.as_deref()
+        && !k.is_empty()
     {
         if !is_safe_path(k) {
             return Err(AppError::InvalidInput("invalid key path".into()));
         }
         argv.push("-i".into());
         argv.push(resolve_key_path(k).display().to_string());
+    }
+    if server.auth == AuthKind::Agent {
+        argv.extend(["-o".into(), "PreferredAuthentications=publickey".into()]);
+        if server
+            .key_path
+            .as_deref()
+            .is_some_and(|path| !path.is_empty())
+        {
+            argv.extend(["-o".into(), "IdentitiesOnly=yes".into()]);
+        }
     }
     argv.push(format!("{}@{}", target.user, target.host));
     Ok(argv)
@@ -81,6 +111,35 @@ pub fn external_ssh_argv(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_auth_never_looks_up_secrets_or_loads_private_keys() {
+        let cfg =
+            crate::storage::config::parse(include_str!("../../../config.example.yaml")).unwrap();
+        let mut server = cfg.servers[0].clone();
+        server.auth = AuthKind::Agent;
+        server.key_path = None;
+        let auth = build_auth(&server, |_| panic!("agent auth must not query Keychain")).unwrap();
+        assert_eq!(auth.kind(), "agent");
+        let target = connection::Target {
+            host: "127.0.0.1".into(),
+            port: 22,
+            user: "test".into(),
+        };
+        assert_eq!(
+            external_ssh_argv(&server, &target).unwrap(),
+            vec![
+                "ssh",
+                "-o",
+                "PreferredAuthentications=publickey",
+                "test@127.0.0.1"
+            ]
+        );
+        server.key_path = Some("~/.ssh/test.pub".into());
+        let argv = external_ssh_argv(&server, &target).unwrap();
+        assert!(argv.iter().any(|part| part == "IdentitiesOnly=yes"));
+        assert!(argv.iter().any(|part| part.ends_with("/.ssh/test.pub")));
+    }
 
     #[test]
     fn external_argv() {

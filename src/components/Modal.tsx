@@ -12,6 +12,15 @@ interface Props {
 export function Modal({ title, onClose, children, footer, width = "max-w-lg", danger }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
+  // Prefer an explicit autofocus target over the earlier close button. Focus
+  // only when the dialog opens: inline onClose changes on every keystroke.
+  useEffect(() => {
+    const target =
+      ref.current?.querySelector<HTMLElement>("[data-autofocus]") ??
+      ref.current?.querySelector<HTMLElement>("input, button");
+    target?.focus();
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -20,7 +29,6 @@ export function Modal({ title, onClose, children, footer, width = "max-w-lg", da
       }
     };
     window.addEventListener("keydown", onKey, true);
-    ref.current?.querySelector<HTMLElement>("[data-autofocus], input, button")?.focus();
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 

@@ -8,6 +8,7 @@ mod disk;
 mod docker;
 mod memory;
 mod network;
+mod system;
 mod temperature;
 mod throttling;
 pub mod types;
@@ -68,6 +69,8 @@ pub fn collector(kind: CollectorKind) -> Box<dyn Collector> {
         CollectorKind::Throttling => Box::new(throttling::ThrottlingCollector),
         CollectorKind::Docker => Box::new(docker::DockerCollector),
         CollectorKind::Wireguard => Box::new(wireguard::WireguardCollector),
+        CollectorKind::System => Box::new(system::SystemCollector),
+        CollectorKind::Updates => Box::new(system::UpdatesCollector),
     }
 }
 

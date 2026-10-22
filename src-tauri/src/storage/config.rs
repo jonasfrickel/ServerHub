@@ -31,6 +31,8 @@ pub struct Config {
     pub settings: Settings,
     #[serde(default)]
     pub servers: Vec<ServerConfig>,
+    #[serde(default)]
+    pub links: Vec<Link>,
 }
 
 impl Default for Config {
@@ -39,6 +41,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             settings: Settings::default(),
             servers: Vec::new(),
+            links: Vec::new(),
         }
     }
 }
@@ -71,12 +74,36 @@ pub enum PrivilegeMode {
     #[default]
     Osascript,
     Sudoers,
+    TouchId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Language {
+    #[default]
+    En,
+    De,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SecretProvider {
+    #[default]
+    Keychain,
+    Bitwarden,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default, deny_unknown_fields)]
 #[ts(export)]
 pub struct Settings {
+    pub language: Language,
+    pub secret_provider: SecretProvider,
+    pub require_device_auth: bool,
+    pub config_sync_dir: Option<String>,
+    pub bitwarden_cli: String,
     pub poll_interval_s: u32,
     pub history_retention_h: u32,
     /// Action for double-click / Enter on a server: integrated terminal or an external app.
@@ -97,6 +124,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::En,
+            secret_provider: SecretProvider::Keychain,
+            require_device_auth: false,
+            config_sync_dir: None,
+            bitwarden_cli: "/opt/homebrew/bin/bw".into(),
             poll_interval_s: 20,
             history_retention_h: 24,
             default_terminal: TerminalKind::Integrated,
@@ -229,6 +261,7 @@ pub struct ServerAlertOverrides {
 pub enum AuthKind {
     Key,
     Password,
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -261,10 +294,12 @@ pub enum CollectorKind {
     Throttling,
     Docker,
     Wireguard,
+    System,
+    Updates,
 }
 
 impl CollectorKind {
-    pub const ALL: [CollectorKind; 8] = [
+    pub const ALL: [CollectorKind; 10] = [
         CollectorKind::Cpu,
         CollectorKind::Memory,
         CollectorKind::Temperature,
@@ -273,6 +308,8 @@ impl CollectorKind {
         CollectorKind::Throttling,
         CollectorKind::Docker,
         CollectorKind::Wireguard,
+        CollectorKind::System,
+        CollectorKind::Updates,
     ];
 }
 
@@ -283,6 +320,7 @@ fn default_collectors() -> Vec<CollectorKind> {
         CollectorKind::Temperature,
         CollectorKind::Disk,
         CollectorKind::Network,
+        CollectorKind::System,
     ]
 }
 
@@ -326,6 +364,66 @@ pub struct Link {
     pub lan_url: Option<String>,
     #[serde(default)]
     pub public_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct LinkLocation {
+    pub server_id: Option<String>,
+    pub index: usize,
+    pub expected: Link,
+}
+
+fn links_for<'config>(
+    config: &'config mut Config,
+    server_id: Option<&str>,
+) -> AppResult<&'config mut Vec<Link>> {
+    match server_id {
+        None => Ok(&mut config.links),
+        Some(id) => config
+            .servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .map(|server| &mut server.links)
+            .ok_or_else(|| AppError::NotFound(id.into())),
+    }
+}
+
+fn check_link_location(config: &mut Config, location: &LinkLocation) -> AppResult<()> {
+    if links_for(config, location.server_id.as_deref())?.get(location.index)
+        != Some(&location.expected)
+    {
+        return Err(AppError::InvalidInput(
+            "The link changed elsewhere. Reopen the editor before saving.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn upsert_link(
+    config: &mut Config,
+    link: Link,
+    server_id: Option<&str>,
+    previous: Option<&LinkLocation>,
+) -> AppResult<()> {
+    links_for(config, server_id)?;
+    if let Some(previous) = previous {
+        check_link_location(config, previous)?;
+        if previous.server_id.as_deref() == server_id {
+            links_for(config, server_id)?[previous.index] = link;
+            return Ok(());
+        }
+        links_for(config, previous.server_id.as_deref())?.remove(previous.index);
+    }
+    links_for(config, server_id)?.push(link);
+    Ok(())
+}
+
+pub fn remove_link(config: &mut Config, location: &LinkLocation) -> AppResult<()> {
+    check_link_location(config, location)?;
+    links_for(config, location.server_id.as_deref())?.remove(location.index);
+    Ok(())
 }
 
 /// Marks a server as imported from `~/.ssh/config`. Linked fields (host, user,
@@ -452,10 +550,44 @@ fn is_single_line(s: &str) -> bool {
     !s.contains('\n') && !s.contains('\r') && !s.contains('\0')
 }
 
+fn validate_links(links: &[Link], path: &str, errors: &mut Vec<String>) {
+    for (index, link) in links.iter().enumerate() {
+        let path = format!("{path}[{index}]");
+        if link.name.trim().is_empty() {
+            errors.push(format!("{path}.name: required"));
+        }
+        let urls: Vec<&String> = [&link.url, &link.lan_url, &link.public_url]
+            .into_iter()
+            .flatten()
+            .collect();
+        if urls.is_empty() {
+            errors.push(format!(
+                "{path}: one of url, lan_url, public_url is required"
+            ));
+        }
+        for url in urls {
+            if !is_http_url(url) {
+                errors.push(format!(
+                    "{path}: invalid http(s) URL (no credentials or query allowed)"
+                ));
+            }
+        }
+    }
+}
+
 /// Validate a config and return all problems at once (human readable, with paths).
 pub fn validate(cfg: &Config) -> Result<(), Vec<String>> {
     let mut errs = Vec::new();
+    validate_links(&cfg.links, "links", &mut errs);
     let s = &cfg.settings;
+    if let Some(folder) = &s.config_sync_dir
+        && (!Path::new(folder).is_absolute() || !is_safe_path(folder))
+    {
+        errs.push("settings.config_sync_dir: choose a safe absolute folder path".into());
+    }
+    if !Path::new(&s.bitwarden_cli).is_absolute() || !is_safe_path(&s.bitwarden_cli) {
+        errs.push("settings.bitwarden_cli: choose a safe absolute CLI path".into());
+    }
 
     if cfg.version != CONFIG_VERSION {
         errs.push(format!(
@@ -613,26 +745,7 @@ pub fn validate(cfg: &Config) -> Result<(), Vec<String>> {
                 errs.push(format!("{hp}.expect: status codes must be 100–599"));
             }
         }
-        for (j, l) in srv.links.iter().enumerate() {
-            let lp = format!("{p}.links[{j}]");
-            if l.name.trim().is_empty() {
-                errs.push(format!("{lp}.name: required"));
-            }
-            let urls: Vec<&String> = [&l.url, &l.lan_url, &l.public_url]
-                .into_iter()
-                .flatten()
-                .collect();
-            if urls.is_empty() {
-                errs.push(format!("{lp}: one of url, lan_url, public_url is required"));
-            }
-            for u in urls {
-                if !is_http_url(u) {
-                    errs.push(format!(
-                        "{lp}: invalid http(s) URL (no credentials or query allowed)"
-                    ));
-                }
-            }
-        }
+        validate_links(&srv.links, &format!("{p}.links"), &mut errs);
         let a = &srv.alerts;
         for (name, v) in [
             ("ram_pct", a.ram_pct),
@@ -775,13 +888,37 @@ pub struct ImportPreview {
     pub updated: Vec<String>,
     pub removed: Vec<String>,
     pub settings_changed: bool,
+    pub links_changed: bool,
+}
+
+fn all_links(config: &Config) -> Vec<(Option<String>, Link)> {
+    config
+        .links
+        .iter()
+        .cloned()
+        .map(|link| (None, link))
+        .chain(config.servers.iter().flat_map(|server| {
+            server
+                .links
+                .iter()
+                .cloned()
+                .map(|link| (Some(server.id.clone()), link))
+        }))
+        .collect()
 }
 
 /// Merge: servers from `incoming` replace same-id servers and are appended
 /// otherwise; existing settings are kept. Replace: `incoming` wins entirely.
 pub fn apply_import(current: &Config, incoming: &Config, mode: ImportMode) -> Config {
     match mode {
-        ImportMode::Replace => incoming.clone(),
+        ImportMode::Replace => {
+            let mut config = incoming.clone();
+            config.settings.config_sync_dir = current.settings.config_sync_dir.clone();
+            config.settings.secret_provider = current.settings.secret_provider;
+            config.settings.bitwarden_cli = current.settings.bitwarden_cli.clone();
+            config.settings.require_device_auth = current.settings.require_device_auth;
+            config
+        }
         ImportMode::Merge => {
             let mut out = current.clone();
             for srv in &incoming.servers {
@@ -789,6 +926,17 @@ pub fn apply_import(current: &Config, incoming: &Config, mode: ImportMode) -> Co
                     *existing = srv.clone();
                 } else {
                     out.servers.push(srv.clone());
+                }
+            }
+            for link in &incoming.links {
+                if let Some(existing) = out
+                    .links
+                    .iter_mut()
+                    .find(|existing| existing.name == link.name)
+                {
+                    *existing = link.clone();
+                } else {
+                    out.links.push(link.clone());
                 }
             }
             out
@@ -826,6 +974,7 @@ pub fn preview_import(current: &Config, incoming: &Config, mode: ImportMode) -> 
         updated,
         removed,
         settings_changed: result.settings != current.settings,
+        links_changed: all_links(&result) != all_links(current),
     }
 }
 
@@ -896,6 +1045,156 @@ mod tests {
         let yaml = to_yaml(&cfg).unwrap();
         let again = parse(&yaml).unwrap();
         assert_eq!(cfg, again);
+    }
+
+    #[test]
+    fn general_links_roundtrip_and_older_configs_default_to_an_empty_list() {
+        assert!(parse("version: 1\n").unwrap().links.is_empty());
+        let config = parse(
+            "version: 1\nlinks:\n  - name: Documentation\n    url: https://example.test/docs\n",
+        )
+        .unwrap();
+        assert!(config.servers.is_empty());
+        assert_eq!(config.links[0].name, "Documentation");
+        assert_eq!(parse(&to_yaml(&config).unwrap()).unwrap(), config);
+        assert!(
+            parse("version: 1\nlinks:\n  - name: Unsafe\n    url: file:///etc/passwd\n").is_err()
+        );
+        let merged = apply_import(&Config::default(), &config, ImportMode::Merge);
+        assert_eq!(merged.links, config.links);
+        assert!(preview_import(&Config::default(), &config, ImportMode::Merge).links_changed);
+    }
+
+    #[test]
+    fn links_can_move_between_general_and_server_without_losing_data() {
+        let mut config = Config::default();
+        config.servers.push(server("pi"));
+        let link = Link {
+            name: "Docs".into(),
+            icon: None,
+            url: Some("https://example.test".into()),
+            lan_url: None,
+            public_url: None,
+        };
+        upsert_link(&mut config, link.clone(), None, None).unwrap();
+        let general = LinkLocation {
+            server_id: None,
+            index: 0,
+            expected: link.clone(),
+        };
+        upsert_link(&mut config, link.clone(), Some("pi"), Some(&general)).unwrap();
+        assert!(config.links.is_empty());
+        assert_eq!(config.servers[0].links, vec![link.clone()]);
+        let assigned = LinkLocation {
+            server_id: Some("pi".into()),
+            index: 0,
+            expected: link.clone(),
+        };
+        let before = config.clone();
+        assert!(upsert_link(&mut config, link.clone(), Some("missing"), Some(&assigned)).is_err());
+        assert_eq!(config, before);
+        upsert_link(&mut config, link.clone(), None, Some(&assigned)).unwrap();
+        assert!(config.servers[0].links.is_empty());
+        let mut stale = general.clone();
+        stale.expected.name = "outdated".into();
+        assert!(remove_link(&mut config, &stale).is_err());
+        assert_eq!(config.links.len(), 1);
+        remove_link(&mut config, &general).unwrap();
+        assert!(config.links.is_empty());
+    }
+
+    #[test]
+    fn general_links_save_reload_move_and_appear_in_import_preview() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.yaml");
+        let mut config = Config::default();
+        config.servers.push(server("pi"));
+        let link = Link {
+            name: "Documentation".into(),
+            icon: Some("D".into()),
+            url: Some("https://example.test/docs".into()),
+            lan_url: None,
+            public_url: None,
+        };
+
+        upsert_link(&mut config, link.clone(), None, None).unwrap();
+        save(&path, &config).unwrap();
+        config = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let general = LinkLocation {
+            server_id: None,
+            index: 0,
+            expected: link.clone(),
+        };
+        assert_eq!(config.links, vec![link.clone()]);
+
+        upsert_link(&mut config, link.clone(), Some("pi"), Some(&general)).unwrap();
+        save(&path, &config).unwrap();
+        config = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(config.links.is_empty());
+        assert_eq!(config.servers[0].links, vec![link.clone()]);
+        assert!(preview_import(&Config::default(), &config, ImportMode::Replace).links_changed);
+
+        let assigned = LinkLocation {
+            server_id: Some("pi".into()),
+            index: 0,
+            expected: link.clone(),
+        };
+        upsert_link(&mut config, link.clone(), None, Some(&assigned)).unwrap();
+        save(&path, &config).unwrap();
+        let reloaded = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(reloaded.links, vec![link]);
+        assert!(reloaded.servers[0].links.is_empty());
+        assert!(preview_import(&Config::default(), &reloaded, ImportMode::Replace).links_changed);
+
+        let mut assigned_remote = reloaded.clone();
+        assigned_remote.links.clear();
+        assigned_remote.servers[0].links.push(Link {
+            name: "Status".into(),
+            icon: None,
+            url: Some("https://status.example.test".into()),
+            lan_url: None,
+            public_url: None,
+        });
+        assert!(
+            preview_import(&Config::default(), &assigned_remote, ImportMode::Replace).links_changed,
+            "server-assigned links must be called out in the import preview too"
+        );
+    }
+
+    #[test]
+    fn agent_auth_roundtrips_without_a_private_key_path() {
+        let cfg = parse(
+            "version: 1\nservers:\n  - id: agent-test\n    name: Agent\n    user: test\n    auth: agent\n    addresses: [{type: public, host: 127.0.0.1}]\n",
+        )
+        .unwrap();
+        assert!(cfg.servers[0].key_path.is_none());
+        assert_eq!(parse(&to_yaml(&cfg).unwrap()).unwrap(), cfg);
+    }
+
+    #[test]
+    fn touch_id_wireguard_mode_roundtrips() {
+        let config =
+            parse("version: 1\nsettings:\n  wireguard:\n    privilege_mode: touch_id\n").unwrap();
+        assert_eq!(parse(&to_yaml(&config).unwrap()).unwrap(), config);
+    }
+
+    #[test]
+    fn language_defaults_to_english_and_roundtrips_german() {
+        assert_eq!(
+            parse("version: 1\n").unwrap().settings.language,
+            Language::En
+        );
+        assert_eq!(
+            parse("version: 1\nsettings: {}\n")
+                .unwrap()
+                .settings
+                .language,
+            Language::En
+        );
+        let german = parse("version: 1\nsettings:\n  language: de\n").unwrap();
+        assert_eq!(german.settings.language, Language::De);
+        assert_eq!(parse(&to_yaml(&german).unwrap()).unwrap(), german);
+        assert!(parse("version: 1\nsettings:\n  language: unknown\n").is_err());
     }
 
     fn server(id: &str) -> ServerConfig {

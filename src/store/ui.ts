@@ -6,6 +6,7 @@ export type View =
   | { kind: "terminals" }
   | { kind: "sftp"; id: string }
   | { kind: "settings" }
+  | { kind: "links"; create?: boolean }
   | { kind: "audit" }
   | { kind: "alerts" };
 

@@ -63,15 +63,17 @@ export function ServerActions({ server, compact }: { server: ServerConfig; compa
       <button className="btn btn-primary" disabled={busy} onClick={defaultAction}>
         ❯ {compact ? "SSH" : t("detail.openTerminal")}
       </button>
-      <button
-        className="btn"
-        disabled={busy}
-        onClick={() => void manualCredential()}
-        title={t("secret.sessionAction")}
-        aria-label={t("secret.sessionAction")}
-      >
-        {compact ? "🔑" : t("secret.sessionAction")}
-      </button>
+      {server.auth !== "agent" && (
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={() => void manualCredential()}
+          title={t("secret.sessionAction")}
+          aria-label={t("secret.sessionAction")}
+        >
+          {compact ? "🔑" : t("secret.sessionAction")}
+        </button>
+      )}
       <button
         className="btn"
         onClick={() => navigate({ kind: "sftp", id: server.id })}

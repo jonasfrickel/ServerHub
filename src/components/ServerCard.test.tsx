@@ -3,11 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { ServerCard } from "./ServerCard";
 import { emptyServer } from "../lib/serverDefaults";
+import { setLocale } from "../i18n";
+import { errorMessage } from "../lib/ipc";
+import { useUi } from "../store/ui";
 import type { ServerStatus } from "../types/generated/ServerStatus";
 import type { Metrics } from "../types/generated/Metrics";
 
 vi.mock("./Sparkline", () => ({ Sparkline: () => <div data-testid="spark" /> }));
-const openUrl = vi.fn();
+const openUrl = vi.fn<(url: string) => Promise<void>>(async () => undefined);
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: (u: string) => openUrl(u) }));
 
 const thresholds = { temp_c: 70, ram_pct: 90, disk_pct: 90, cpu_pct: 90 };
@@ -116,6 +119,29 @@ function renderCard(overrides: Partial<Parameters<typeof ServerCard>[0]> = {}) {
 }
 
 describe("ServerCard", () => {
+  beforeEach(() => {
+    openUrl.mockClear();
+    useUi.setState({ toasts: [] });
+  });
+  afterEach(() => setLocale("en"));
+
+  it("localizes structured SSH errors without hiding unknown technical diagnostics", () => {
+    setLocale("de");
+    renderCard({
+      status: {
+        ...status,
+        state: "degraded",
+        ssh_ok: false,
+        ssh_error: { kind: "auth_failed", message: "Authentication failed.", details: null },
+      },
+      metrics: undefined,
+    });
+    expect(screen.getByText(/Authentifizierung fehlgeschlagen/)).toBeInTheDocument();
+    expect(errorMessage({ kind: "connection", message: "Connection refused (os error 61)" })).toBe(
+      "Connection refused (os error 61)",
+    );
+  });
+
   it("shows state, address, metrics and summaries", () => {
     renderCard();
     expect(screen.getByRole("heading", { name: "Raspberry Pi" })).toBeInTheDocument();
@@ -135,6 +161,15 @@ describe("ServerCard", () => {
     expect(openUrl).toHaveBeenCalledWith("http://192.168.56.10:8123");
     await userEvent.click(screen.getByRole("button", { name: "Refresh now" }));
     expect(props.onRefresh).toHaveBeenCalled();
+  });
+
+  it("shows an opener error instead of silently ignoring a failed link", async () => {
+    openUrl.mockRejectedValueOnce(new Error("URL opening denied"));
+    renderCard();
+    await userEvent.click(screen.getByRole("button", { name: /Home Assistant/ }));
+    expect(useUi.getState().toasts.at(-1)).toEqual(
+      expect.objectContaining({ kind: "error", text: "URL opening denied" }),
+    );
   });
 
   it("hides LAN-only links away and shows requires-VPN state", async () => {

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { vi } from "vitest";
-import { enterSessionSecret, usePrompt, withConnect } from "./connect";
+import { enterSessionSecret, usePrompt, withConnect, withCredentialAccess } from "./connect";
 import { useConfig } from "../store/config";
 import { emptyServer } from "./serverDefaults";
 import type { ConfigView } from "../types/generated/ConfigView";
@@ -54,5 +54,49 @@ describe("session-only SSH credentials", () => {
       "provide_secret",
       expect.objectContaining({ remember: false }),
     );
+  });
+
+  it("unlocks Bitwarden natively without sending a master password over IPC", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const action = vi
+      .fn()
+      .mockRejectedValueOnce({ kind: "vault_locked", message: "Vault locked" })
+      .mockResolvedValueOnce("connected");
+    expect(await withConnect("pi", action)).toBe("connected");
+    expect(invoke).toHaveBeenCalledWith("unlock_vault");
+    expect(usePrompt.getState().prompt).toBeNull();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry when the native vault prompt is cancelled", async () => {
+    vi.mocked(invoke).mockResolvedValue(false);
+    const error = { kind: "vault_locked", message: "Vault locked" };
+    const action = vi.fn().mockRejectedValue(error);
+    await expect(withConnect("pi", action)).rejects.toEqual(error);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(usePrompt.getState().prompt).toBeNull();
+  });
+
+  it("checks device approval before unlocking a guarded vault", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const action = vi
+      .fn()
+      .mockRejectedValueOnce({ kind: "device_auth_required", message: "Device locked" })
+      .mockRejectedValueOnce({ kind: "vault_locked", message: "Vault locked" })
+      .mockResolvedValueOnce("secret operation complete");
+    expect(await withCredentialAccess(action)).toBe("secret operation complete");
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
+      "unlock_credentials",
+      "unlock_vault",
+    ]);
+    expect(usePrompt.getState().prompt).toBeNull();
+  });
+
+  it("never retries a secret operation after cancelled device approval", async () => {
+    vi.mocked(invoke).mockResolvedValue(false);
+    const error = { kind: "device_auth_required", message: "Device locked" };
+    const action = vi.fn().mockRejectedValue(error);
+    await expect(withCredentialAccess(action)).rejects.toEqual(error);
+    expect(action).toHaveBeenCalledTimes(1);
   });
 });

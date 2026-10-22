@@ -23,7 +23,7 @@ at least 7 days old when added.
 
 ```
 src/                         React + TS frontend (Vite, Tailwind 4, Zustand)
-  i18n/                      string keys (en), t() helper
+  i18n/                      typed English/German string keys, t() helper
   lib/                       ipc wrappers, fuzzy search, formatting
   store/                     Zustand stores (config, status, metrics, terminals, ui)
   components/                UI building blocks (cards, sparkline, dialogs…)
@@ -61,6 +61,8 @@ src-tauri/src/
   optionally used as a read-only trusted source (incl. hashed entries). Unknown key → connection
   is aborted with `HostKeyUnknown { fingerprint }`; the UI asks, then calls `trust_host_key` and
   retries. Mismatch → hard `HostKeyMismatch` error; only an explicit "remove stored key" unlocks.
+  Host certificates are rejected before TOFU, even if their embedded key is already trusted;
+  certificate support requires full CA/principal/validity verification first.
 - **Connection pool**: one persistent russh session per server, keepalive, reconnect with
   exponential backoff (2 s … 5 min). Metric polls, PTYs and SFTP all multiplex channels over it.
 - **Metrics**: one combined script per poll in one exec channel with `@@SECTION:<name>@@`
@@ -117,3 +119,68 @@ parse }`; delta-based metrics (CPU, network) keep previous counters in the monit
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
 - `npm run lint` (ESLint), `npm run format:check` (Prettier), `npm run typecheck` (`tsc --noEmit`), `npm test` (Vitest)
 - Integration tests: `scripts/test-sshd.sh` (Docker) then `cargo test --test integration_ssh -- --ignored`
+
+## 5. Follow-Up Work (2026-10-16)
+
+- Reviewed the current implementation against this plan, the roadmap, the original brief
+  and the manual macOS checklist. M1-M7 are implemented; release signing, license selection
+  and owner-run interactive macOS checks remain open.
+- Closed the unsafe host-certificate fallback: the SSH handler rejects certificates before
+  reading trusted keys, does not expose an accept/trust action, and returns an actionable error.
+  A regression test covers unknown and already-trusted embedded keys.
+- Added German frontend/launcher localization with a complete, typed dictionary and matching
+  interpolation parameters. `settings.language` accepts `en` or `de`, defaults to English for
+  older configs and survives YAML roundtrips. Saving/importing config updates the main window
+  and the launcher without remounting terminal sessions.
+- Native Rust-owned menu-bar text and notification templates now follow the selected
+  language. Raw backend and third-party diagnostics may remain English.
+  No signing identity or license was chosen, and no real servers or production tunnels were used.
+- Authentication rejection and interruption now block forced as well as background
+  reconnects until credentials/configuration are explicitly updated. Transport failures
+  before authentication retain exponential backoff; missing secrets can still be loaded
+  from Keychain on a user-initiated connection.
+- Added SFTP-to-Finder dragging for individual files with native `NSFilePromiseProvider`.
+  Only the drop starts a download, using the existing no-overwrite SFTP downloader,
+  transfer progress/cancellation and audit log. Native Finder interaction is on the
+  manual checklist; recursive folder downloads are not implemented.
+- Added `auth: agent` with optional public `.pub` identity selection. Only one
+  unambiguous plain key is offered; private material stays in the system agent.
+  Ed25519/ECDSA/RSA signing is tested with a disposable agent against local sshd.
+  Hardware-provider prompts still require manual verification.
+- Native tray and notification templates use a shared typed English/German text
+  layer. Config updates rebuild the tray immediately; alert state keys remain stable.
+- Added optional `system` and `updates` collectors. System reads Linux `/proc`;
+  updates reads the existing update-notifier report and its timestamp, never APT
+  commands. Missing data is not represented as a healthy zero-update result.
+
+## 6. Final Feature Follow-Ups (2026-10-17)
+
+- Added recursive SFTP downloads, multi-selection folder exports and native folder
+  promises. Bounded preflight rejects symlinks/special files; cancellation/error
+  cleans only the newly created local directory. Existing destinations stay intact.
+- Enabled host certificates only through explicit host-scoped CA trust, full signature
+  and validity validation, Host certificate type and exact principal matching.
+  Revoked keys and unsupported critical options block access without TOFU fallback.
+- Replaced the Bitwarden stub with an optional CLI provider and native hidden-input
+  unlock. Session/master-password values stay outside config/IPC/log arguments;
+  write bodies use stdin. Duplicate items fail closed; existing metadata is preserved.
+- Added optional macOS owner authentication for credential storage, via Touch ID or
+  password fallback. It gates Keychain and Bitwarden operations and cached reads,
+  with explicit session locking. It does not terminate existing SSH connections.
+- Added manual opt-in shared-folder/iCloud configuration synchronization with baseline
+  comparison, import preview and conflict detection. Provider/security choices stay
+  local. Cloud/account operations are owner-managed; there is no background upload.
+- Added a local Raycast Script Command and native cold/warm `--launcher` routing.
+  Interactive OS/provider checks, stable signing and license selection remain release
+  gates rather than being marked done by mocked UI tests.
+
+## 7. WireGuard Biometric Authentication (2026-10-19)
+
+- Added an explicit `touch_id` privilege mode for user-initiated WireGuard actions.
+  It runs fresh sudo authentication in the macOS `script` PTY with stdin closed,
+  a Homebrew-first command environment and no AppleScript/password storage.
+- Checks existing PAM Touch ID configuration and biometric availability; the app
+  never installs PAM modules or changes sudoers. Status checks remain unprivileged.
+- Tests exercise argument preservation, PTY availability, exit-status forwarding,
+  EOF instead of password entry and prompt-free status polling without invoking
+  privileged commands. Actual sudo/PAM Touch ID approval remains owner-run.

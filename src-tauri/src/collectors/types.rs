@@ -19,6 +19,32 @@ pub struct Metrics {
     pub throttling: Option<Throttling>,
     pub docker: Option<DockerStatus>,
     pub wireguard: Option<WireguardStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uptime_s: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub load_average: Option<LoadAverage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub security_updates: Option<SecurityUpdates>,
+}
+
+#[derive(Debug, Clone, Serialize, TS, PartialEq)]
+#[ts(export)]
+pub struct LoadAverage {
+    pub one: f64,
+    pub five: f64,
+    pub fifteen: f64,
+}
+
+#[derive(Debug, Clone, Serialize, TS, PartialEq, Eq)]
+#[ts(export)]
+pub struct SecurityUpdates {
+    pub total: u32,
+    pub security: u32,
+    #[ts(type = "number | null")]
+    pub updated_at: Option<i64>,
 }
 
 impl Metrics {

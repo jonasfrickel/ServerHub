@@ -28,8 +28,11 @@ pub fn needs_user_action(e: &AppError) -> bool {
     matches!(
         e,
         AppError::AuthFailed
+            | AppError::AuthInterrupted
             | AppError::PassphraseRequired
             | AppError::PasswordRequired
+            | AppError::VaultLocked
+            | AppError::DeviceAuthRequired
             | AppError::HostKeyUnknown { .. }
             | AppError::HostKeyMismatch { .. }
             | AppError::InvalidInput(_)
@@ -68,7 +71,7 @@ impl Pool {
     }
 
     /// Get the live connection for a server, connecting if needed.
-    /// `force` (user-initiated) bypasses backoff and blocks.
+    /// `force` bypasses backoff, but never retries rejected credentials.
     pub async fn get<F>(
         &self,
         server_id: &str,
@@ -92,16 +95,17 @@ impl Pool {
                 old.close().await;
             }
         }
-        if !force {
-            if let Some(e) = &s.blocked {
-                return Err(e.clone());
-            }
-            if let Some(t) = s.next_attempt
-                && Instant::now() < t
-            {
-                let secs = (t - Instant::now()).as_secs();
-                return Err(AppError::Connection(format!("reconnecting in {secs}s")));
-            }
+        if let Some(e) = &s.blocked
+            && (!force || matches!(e, AppError::AuthFailed | AppError::AuthInterrupted))
+        {
+            return Err(e.clone());
+        }
+        if !force
+            && let Some(t) = s.next_attempt
+            && Instant::now() < t
+        {
+            let secs = (t - Instant::now()).as_secs();
+            return Err(AppError::Connection(format!("reconnecting in {secs}s")));
         }
 
         let result = match make_auth() {
@@ -221,7 +225,58 @@ mod tests {
     #[test]
     fn user_action_errors() {
         assert!(needs_user_action(&AppError::AuthFailed));
+        assert!(needs_user_action(&AppError::AuthInterrupted));
         assert!(!needs_user_action(&AppError::Timeout));
         assert!(!needs_user_action(&AppError::Connection("x".into())));
+    }
+
+    #[tokio::test]
+    async fn forced_connections_do_not_retry_rejected_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = Pool::new(Arc::new(HostKeyStore::new(
+            dir.path().join("known_hosts"),
+            None,
+        )));
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: 9,
+            user: "test".into(),
+        };
+        for blocked in [AppError::AuthFailed, AppError::AuthInterrupted] {
+            pool.reset("test").await;
+            let error = pool
+                .get("test", target.clone(), false, || Err(blocked.clone()))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                crate::error::UserError::from(&error).kind,
+                crate::error::UserError::from(&blocked).kind
+            );
+            for force in [false, true] {
+                let error = pool
+                    .get("test", target.clone(), force, || {
+                        panic!("blocked credentials must never be retried")
+                    })
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    crate::error::UserError::from(&error).kind,
+                    crate::error::UserError::from(&blocked).kind
+                );
+            }
+        }
+        pool.reset("test").await;
+        let error = pool
+            .get("test", target.clone(), true, || {
+                Err(AppError::PasswordRequired)
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::PasswordRequired));
+        let error = pool
+            .get("test", target, true, || Err(AppError::Cancelled))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::Cancelled));
     }
 }

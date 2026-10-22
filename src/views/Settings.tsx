@@ -4,6 +4,7 @@ import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notif
 import { Modal } from "../components/Modal";
 import { t, type TKey } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
+import { withCredentialAccess } from "../lib/connect";
 import { useConfig } from "../store/config";
 import { useUi } from "../store/ui";
 import type { AppInfo } from "../types/generated/AppInfo";
@@ -13,6 +14,7 @@ import type { Settings as SettingsT } from "../types/generated/Settings";
 import type { TerminalKind } from "../types/generated/TerminalKind";
 import type { ExternalTerminal } from "../types/generated/ExternalTerminal";
 import type { NotificationSettings } from "../types/generated/NotificationSettings";
+import type { Language } from "../types/generated/Language";
 import { HostKeysPanel } from "../components/HostKeysPanel";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -98,6 +100,23 @@ export function SettingsView() {
   const servers = view.config.servers;
   const up = (patch: Partial<SettingsT>) => setS({ ...s, ...patch });
 
+  async function chooseSyncFolder() {
+    const folder = await open({ directory: true, multiple: false });
+    if (typeof folder === "string") up({ config_sync_dir: folder });
+  }
+
+  async function synchronize() {
+    try {
+      const result = await api.synchronizeConfig();
+      if (result.status === "review" || result.status === "conflict") {
+        if (result.status === "conflict") toast("error", t("sync.conflict"));
+        await loadPreview(result.path, "replace");
+      } else toast("success", t(result.status === "uploaded" ? "sync.uploaded" : "sync.unchanged"));
+    } catch (error) {
+      toast("error", errorMessage(error));
+    }
+  }
+
   async function saveAll() {
     if (!s) return;
     try {
@@ -107,13 +126,16 @@ export function SettingsView() {
           toast("error", t("settings.notificationsDenied"));
         }
       }
-      await api.saveSettings({
-        ...s,
-        network_exclude: exclude
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean),
-      });
+      const updated = await withCredentialAccess(() =>
+        api.saveSettings({
+          ...s,
+          network_exclude: exclude
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean),
+        }),
+      );
+      useConfig.getState().set(updated);
       toast("success", t("settings.saved"));
     } catch (e) {
       toast("error", errorMessage(e));
@@ -163,6 +185,7 @@ export function SettingsView() {
     if (!importState) return;
     try {
       const v = await api.importApply(importState.path, importState.mode);
+      useConfig.getState().set(v);
       setS(structuredClone(v.config.settings));
       setExclude(v.config.settings.network_exclude.join(", "));
       setImportState(null);
@@ -186,7 +209,147 @@ export function SettingsView() {
           </button>
         </div>
 
+        <Group title={t("vault.title")}>
+          <div className="col-span-2">
+            <Check
+              label={t("vault.requireDeviceAuth")}
+              checked={s.require_device_auth}
+              onChange={(checked) => up({ require_device_auth: checked })}
+            />
+          </div>
+          {s.require_device_auth && (
+            <div className="col-span-2 flex gap-2">
+              <button
+                className="btn"
+                disabled={!view.config.settings.require_device_auth}
+                onClick={() =>
+                  void api.unlockCredentials().catch((error) => toast("error", errorMessage(error)))
+                }
+              >
+                {t("vault.unlockCredentials")}
+              </button>
+              <button
+                className="btn"
+                disabled={!view.config.settings.require_device_auth}
+                onClick={() =>
+                  void api
+                    .lockCredentials()
+                    .then(() => toast("success", t("vault.credentialsLocked")))
+                    .catch((error) => toast("error", errorMessage(error)))
+                }
+              >
+                {t("vault.lockCredentials")}
+              </button>
+            </div>
+          )}
+          <F label={t("vault.provider")}>
+            <select
+              className="input"
+              value={s.secret_provider}
+              onChange={(event) =>
+                up({ secret_provider: event.target.value as SettingsT["secret_provider"] })
+              }
+            >
+              <option value="keychain">{t("vault.keychain")}</option>
+              <option value="bitwarden">Bitwarden / Vaultwarden</option>
+            </select>
+          </F>
+          {s.secret_provider === "bitwarden" && (
+            <>
+              <F label={t("vault.cli")}>
+                <input
+                  className="input mono"
+                  value={s.bitwarden_cli}
+                  onChange={(event) => up({ bitwarden_cli: event.target.value })}
+                />
+              </F>
+              <div className="col-span-2 flex gap-2">
+                <button
+                  className="btn"
+                  disabled={
+                    view.config.settings.secret_provider !== "bitwarden" ||
+                    view.config.settings.bitwarden_cli !== s.bitwarden_cli
+                  }
+                  onClick={() =>
+                    void api
+                      .unlockVault()
+                      .then((unlocked) => {
+                        if (unlocked) toast("success", t("vault.unlocked"));
+                      })
+                      .catch((error) => toast("error", errorMessage(error)))
+                  }
+                >
+                  {t("vault.unlock")}
+                </button>
+                <button
+                  className="btn"
+                  disabled={view.config.settings.secret_provider !== "bitwarden"}
+                  onClick={() =>
+                    void api
+                      .lockVault()
+                      .then(() => toast("success", t("vault.locked")))
+                      .catch((error) => toast("error", errorMessage(error)))
+                  }
+                >
+                  {t("vault.lock")}
+                </button>
+              </div>
+            </>
+          )}
+        </Group>
+
+        <Group title={t("sync.title")}>
+          <div className="col-span-2">
+            <Check
+              label={t("sync.enabled")}
+              checked={s.config_sync_dir !== null}
+              onChange={(enabled) => {
+                if (enabled) void chooseSyncFolder();
+                else up({ config_sync_dir: null });
+              }}
+            />
+          </div>
+          {s.config_sync_dir !== null && (
+            <>
+              <F label={t("sync.folder")} wide>
+                <div className="flex gap-2">
+                  <input
+                    className="input mono"
+                    aria-label={t("sync.folder")}
+                    readOnly
+                    value={s.config_sync_dir ?? ""}
+                  />
+                  <button type="button" className="btn" onClick={() => void chooseSyncFolder()}>
+                    {t("sync.choose")}
+                  </button>
+                </div>
+              </F>
+              <button
+                className="btn"
+                disabled={view.config.settings.config_sync_dir !== s.config_sync_dir}
+                onClick={() => void synchronize()}
+              >
+                {t("sync.now")}
+              </button>
+            </>
+          )}
+        </Group>
+
         <Group title={t("settings.general")}>
+          <F label={t("settings.language")}>
+            <select
+              className="input"
+              value={s.language}
+              onChange={(e) => up({ language: e.target.value as Language })}
+            >
+              <option value="en" lang="en">
+                English
+              </option>
+              <option value="de" lang="de">
+                Deutsch
+              </option>
+            </select>
+          </F>
           <F label={t("settings.pollInterval")}>
             <input
               className="input mono"
@@ -332,6 +495,7 @@ export function SettingsView() {
             >
               <option value="osascript">{t("settings.wgPrivilege.osascript")}</option>
               <option value="sudoers">{t("settings.wgPrivilege.sudoers")}</option>
+              <option value="touch_id">{t("settings.wgPrivilege.touch_id")}</option>
             </select>
           </F>
           <F label={t("settings.wgCheckHost")}>
@@ -491,6 +655,9 @@ export function SettingsView() {
             ))}
             {importState.preview.settings_changed && (
               <div className="text-warn">▲ {t("settings.import.settingsChanged")}</div>
+            )}
+            {importState.preview.links_changed && (
+              <div className="text-warn">▲ {t("settings.import.linksChanged")}</div>
             )}
           </div>
         </Modal>

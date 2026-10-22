@@ -112,7 +112,7 @@ fn parse_into(text: &str, base: &Path, depth: u8, blocks: &mut Vec<Block>) {
     }
 }
 
-fn glob_match(pattern: &str, s: &str) -> bool {
+pub(super) fn glob_match(pattern: &str, s: &str) -> bool {
     fn rec(p: &[u8], s: &[u8]) -> bool {
         match (p.first(), s.first()) {
             (None, None) => true,
@@ -320,6 +320,7 @@ pub fn to_server(entry: &SshHostEntry, existing_ids: &HashSet<String>) -> Option
             crate::storage::config::CollectorKind::Temperature,
             crate::storage::config::CollectorKind::Disk,
             crate::storage::config::CollectorKind::Network,
+            crate::storage::config::CollectorKind::System,
         ],
         wireguard_cmd: None,
         poll_interval_s: None,
@@ -357,7 +358,9 @@ pub fn sync_linked(server: &mut ServerConfig, entries: &[SshHostEntry]) -> bool 
         server.user = u.clone();
     }
     server.port = e.port;
-    if let Some(f) = &e.identity_file {
+    if server.auth != AuthKind::Agent
+        && let Some(f) = &e.identity_file
+    {
         server.key_path = Some(tilde(f));
         server.auth = AuthKind::Key;
     }
@@ -444,6 +447,20 @@ Host plain
         };
         assert!(block_matches(&b, "good.internal"));
         assert!(!block_matches(&b, "bad.internal"));
+    }
+
+    #[test]
+    fn linked_config_preserves_explicit_agent_identity() {
+        let mut hosts = parse_hosts(SAMPLE, Path::new("/tmp"));
+        let mut server = to_server(&hosts[0], &HashSet::new()).unwrap();
+        server.auth = AuthKind::Agent;
+        server.key_path = Some("~/.ssh/selected.pub".into());
+        hosts[0].hostname = "192.0.2.123".into();
+        hosts[0].identity_file = Some("~/.ssh/another-private-key".into());
+        assert!(sync_linked(&mut server, &hosts));
+        assert_eq!(server.addresses[0].host, "192.0.2.123");
+        assert_eq!(server.auth, AuthKind::Agent);
+        assert_eq!(server.key_path.as_deref(), Some("~/.ssh/selected.pub"));
     }
 
     #[test]

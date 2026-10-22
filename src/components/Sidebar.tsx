@@ -76,6 +76,9 @@ export function Sidebar({
         <NavItem active={is("dashboard")} onClick={() => navigate({ kind: "dashboard" })}>
           {t("nav.dashboard")}
         </NavItem>
+        <NavItem active={is("links")} onClick={() => navigate({ kind: "links" })}>
+          {t("links.title")}
+        </NavItem>
         <NavItem
           active={is("terminals")}
           onClick={() => navigate({ kind: "terminals" })}

@@ -5,6 +5,8 @@ import { StatusBadge, StatusDot } from "./Status";
 import { t, type TKey } from "../i18n";
 import { fmtAgo, fmtBytes, fmtMs, fmtPct, fmtRate, fmtTemp } from "../lib/format";
 import { pickUrl } from "../lib/links";
+import { errorMessage } from "../lib/ipc";
+import { useUi } from "../store/ui";
 import { levelClass, stateKind, stateLabel, tierKind } from "../lib/serverState";
 import type { ServerConfig } from "../types/generated/ServerConfig";
 import type { ServerStatus } from "../types/generated/ServerStatus";
@@ -152,7 +154,7 @@ export function ServerCard({
         </div>
       ) : !m ? (
         <div className="text-[12px] text-faint">
-          {status?.ssh_error ? `■ ${status.ssh_error.message}` : t("card.waiting")}
+          {status?.ssh_error ? `■ ${errorMessage(status.ssh_error)}` : t("card.waiting")}
         </div>
       ) : (
         <>
@@ -245,7 +247,12 @@ export function ServerCard({
             <button
               key={l.name}
               className="btn px-2 py-1 text-[11.5px]"
-              onClick={() => l.href && void openUrl(l.href)}
+              onClick={() => {
+                if (l.href)
+                  void openUrl(l.href).catch((error) =>
+                    useUi.getState().toast("error", errorMessage(error)),
+                  );
+              }}
               title={l.href ?? ""}
             >
               {l.icon && <span>{l.icon}</span>}

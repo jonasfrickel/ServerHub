@@ -29,7 +29,8 @@ export function SftpView({ id }: { id: string }) {
   const [listing, setListing] = useState<SftpListing | null>(null);
   const [sort, setSort] = useState<Sort>("name");
   const [descending, setDescending] = useState(false);
-  const [selected, setSelected] = useState<SftpEntry | null>(null);
+  const [selection, setSelection] = useState<SftpEntry[]>([]);
+  const selected = selection.length === 1 ? selection[0] : null;
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
@@ -42,7 +43,7 @@ export function SftpView({ id }: { id: string }) {
           invoke<SftpListing>("sftp_list", { serverId: id, path }),
         );
         setListing(result);
-        setSelected(null);
+        setSelection([]);
       } catch (e) {
         toast("error", errorMessage(e));
       } finally {
@@ -164,9 +165,11 @@ export function SftpView({ id }: { id: string }) {
     if (paths) await upload(typeof paths === "string" ? [paths] : paths);
   }
 
-  async function download(entry: SftpEntry) {
-    const folder = await open({ directory: true, multiple: false });
-    if (typeof folder !== "string") return;
+  async function download(entry: SftpEntry, finderDrag = false, destination?: string) {
+    const folder = finderDrag
+      ? undefined
+      : (destination ?? (await open({ directory: true, multiple: false })));
+    if (!finderDrag && typeof folder !== "string") return;
     const key = crypto.randomUUID();
     setTransfers((all) => [...all, { key, name: entry.name, progress: 0, done: false }]);
     const channel = new Channel<TransferEvent>();
@@ -185,17 +188,23 @@ export function SftpView({ id }: { id: string }) {
                       ? 1
                       : x.progress,
                 done: event.type !== "progress",
-                error: event.type === "error" ? event.message : undefined,
+                error:
+                  event.type === "error"
+                    ? event.message
+                    : event.type === "cancelled"
+                      ? t("sftp.cancelled")
+                      : undefined,
               }
             : x,
         ),
       );
     };
     try {
-      const transferId = await invoke<string>("sftp_download", {
+      const transferId = await invoke<string>(finderDrag ? "sftp_drag_out" : "sftp_download", {
         serverId: id,
         remotePath: entry.path,
-        localDir: folder,
+        ...(finderDrag && entry.is_dir ? { isDirectory: true } : {}),
+        ...(finderDrag ? {} : { localDir: folder }),
         onEvent: channel,
       });
       setTransfers((all) => all.map((x) => (x.key === key ? { ...x, id: transferId } : x)));
@@ -203,6 +212,20 @@ export function SftpView({ id }: { id: string }) {
       toast("error", errorMessage(e));
       setTransfers((all) => all.filter((x) => x.key !== key));
     }
+  }
+
+  async function downloadSelection() {
+    const folder = await open({ directory: true, multiple: false });
+    if (typeof folder !== "string") return;
+    for (const entry of selection) await download(entry, false, folder);
+  }
+
+  function toggleSelection(entry: SftpEntry) {
+    setSelection((current) =>
+      current.some((item) => item.path === entry.path)
+        ? current.filter((item) => item.path !== entry.path)
+        : [...current, entry],
+    );
   }
 
   async function mkdir() {
@@ -259,7 +282,7 @@ export function SftpView({ id }: { id: string }) {
 
   return (
     <div className={`h-full flex flex-col ${dragging ? "outline outline-2 outline-accent" : ""}`}>
-      <header className="px-4 py-3 border-b border-border flex items-center gap-2">
+      <header className="px-4 py-3 border-b border-border flex flex-wrap items-center gap-2">
         <h1 className="font-semibold text-sm">
           ⇅ {server?.name ?? id} / {t("sftp.title")}
         </h1>
@@ -274,10 +297,11 @@ export function SftpView({ id }: { id: string }) {
         </button>
         <button
           className="btn"
-          disabled={!selected || selected.is_dir}
-          onClick={() => selected && void download(selected)}
+          disabled={selection.length === 0}
+          onClick={() => void downloadSelection()}
         >
           ↓ {t("sftp.download")}
+          {selection.length > 1 ? ` (${selection.length})` : ""}
         </button>
         <button className="btn" disabled={!selected} onClick={() => void rename()}>
           {t("sftp.rename")}
@@ -306,6 +330,19 @@ export function SftpView({ id }: { id: string }) {
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-surface text-muted text-left">
               <tr>
+                <th className="w-9 px-2 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label={t("sftp.selectAll")}
+                    checked={entries.length > 0 && selection.length === entries.length}
+                    ref={(input) => {
+                      if (input)
+                        input.indeterminate =
+                          selection.length > 0 && selection.length < entries.length;
+                    }}
+                    onChange={(event) => setSelection(event.target.checked ? entries : [])}
+                  />
+                </th>
                 <th className="px-4 py-2">
                   <button
                     onClick={() => {
@@ -346,18 +383,46 @@ export function SftpView({ id }: { id: string }) {
                   className="hover:bg-surface-2 cursor-pointer"
                   onDoubleClick={() => void browse(listing.path.replace(/\/[^/]+$/, "") || "/")}
                 >
-                  <td className="px-4 py-1.5 mono">↰ ..</td>
+                  <td colSpan={6} className="px-4 py-1.5 mono">
+                    ↰ ..
+                  </td>
                 </tr>
               )}
               {entries.map((entry) => (
                 <tr
                   key={entry.path}
-                  className={`border-t border-border/50 cursor-pointer hover:bg-surface-2 ${selected?.path === entry.path ? "bg-accent/10" : ""}`}
-                  onClick={() => setSelected(entry)}
+                  className={`border-t border-border/50 cursor-pointer hover:bg-surface-2 ${selection.some((item) => item.path === entry.path) ? "bg-accent/10" : ""}`}
+                  draggable={!(entry.is_dir && entry.is_symlink)}
+                  onDragStart={(event) => {
+                    event.preventDefault();
+                    if (!(entry.is_dir && entry.is_symlink)) {
+                      setSelection([entry]);
+                      void download(entry, true);
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey) toggleSelection(entry);
+                    else if (event.shiftKey && selection.length > 0) {
+                      const start = entries.findIndex(
+                        (item) => item.path === selection.at(-1)?.path,
+                      );
+                      const end = entries.indexOf(entry);
+                      setSelection(entries.slice(Math.min(start, end), Math.max(start, end) + 1));
+                    } else setSelection([entry]);
+                  }}
                   onDoubleClick={() =>
                     entry.is_dir ? void browse(entry.path) : void download(entry)
                   }
                 >
+                  <td className="w-9 px-2 py-1.5">
+                    <input
+                      type="checkbox"
+                      aria-label={t("sftp.selectItem", { name: entry.name })}
+                      checked={selection.some((item) => item.path === entry.path)}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={() => toggleSelection(entry)}
+                    />
+                  </td>
                   <td className="px-4 py-1.5 mono">
                     {entry.is_dir ? "▣" : entry.is_symlink ? "↗" : "·"} {entry.name}
                   </td>
@@ -390,7 +455,14 @@ export function SftpView({ id }: { id: string }) {
                   </button>
                 )}
               </div>
-              <div className="h-1 bg-border rounded">
+              <div
+                className="h-1 bg-border rounded"
+                role="progressbar"
+                aria-label={x.name}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(x.progress * 100)}
+              >
                 <div
                   className={`h-full ${x.error ? "bg-err" : "bg-accent"}`}
                   style={{ width: `${x.progress * 100}%` }}

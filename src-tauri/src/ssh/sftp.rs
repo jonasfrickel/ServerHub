@@ -20,6 +20,8 @@ use crate::error::{AppError, AppResult};
 
 const CHUNK: usize = 64 * 1024;
 const MAX_DELETE_ENTRIES: usize = 10_000;
+const MAX_DOWNLOAD_ENTRIES: usize = 10_000;
+const MAX_DOWNLOAD_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
 #[ts(export)]
@@ -368,8 +370,128 @@ pub async fn upload(
     Ok(done)
 }
 
-/// Download `remote_path` to the local file `local` (must not exist yet).
+struct DownloadEntry {
+    remote: String,
+    relative: PathBuf,
+    directory: bool,
+}
+
 pub async fn download(
+    s: &SftpSession,
+    remote_path: &str,
+    local: &Path,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(TransferEvent) + Sync),
+) -> AppResult<u64> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(AppError::Cancelled);
+    }
+    let metadata = s.symlink_metadata(remote_path).await?;
+    if metadata.file_type().is_dir() {
+        return download_directory(s, remote_path, local, cancel, progress).await;
+    }
+    if metadata.file_type().is_symlink() && s.metadata(remote_path).await?.file_type().is_dir() {
+        return Err(AppError::InvalidInput(
+            "Symbolic-link directories cannot be downloaded recursively.".into(),
+        ));
+    }
+    download_file(s, remote_path, local, cancel, progress).await
+}
+
+async fn download_directory(
+    s: &SftpSession,
+    remote: &str,
+    local: &Path,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(TransferEvent) + Sync),
+) -> AppResult<u64> {
+    let mut pending = vec![(remote.to_string(), PathBuf::new(), 0usize)];
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    while let Some((parent, relative, depth)) = pending.pop() {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::Cancelled);
+        }
+        for entry in s.read_dir(parent.as_str()).await? {
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            validate_name(&name)?;
+            let metadata = entry.metadata();
+            let kind = metadata.file_type();
+            if kind.is_symlink() || (!kind.is_dir() && !kind.is_file()) {
+                return Err(AppError::InvalidInput(
+                    "Folder downloads do not follow symbolic links or special files.".into(),
+                ));
+            }
+            if entries.len() >= MAX_DOWNLOAD_ENTRIES || depth >= MAX_DOWNLOAD_DEPTH {
+                return Err(AppError::InvalidInput(
+                    "The folder exceeds the download limit (10,000 entries or 64 levels).".into(),
+                ));
+            }
+            let child = DownloadEntry {
+                remote: join_remote(&parent, &name),
+                relative: relative.join(name),
+                directory: kind.is_dir(),
+            };
+            if child.directory {
+                pending.push((child.remote.clone(), child.relative.clone(), depth + 1));
+            } else {
+                total = total
+                    .checked_add(metadata.size.unwrap_or(0))
+                    .ok_or_else(|| {
+                        AppError::InvalidInput("The download size is too large.".into())
+                    })?;
+            }
+            entries.push(child);
+        }
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(AppError::Cancelled);
+    }
+    tokio::fs::create_dir(local).await?;
+    let result = async {
+        let mut bytes = 0u64;
+        for entry in entries {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(AppError::Cancelled);
+            }
+            let destination = local.join(&entry.relative);
+            if entry.directory {
+                tokio::fs::create_dir(&destination).await?;
+            } else {
+                let file_progress = |event| {
+                    if let TransferEvent::Progress { bytes: current, .. } = event {
+                        progress(TransferEvent::Progress {
+                            bytes: bytes as f64 + current,
+                            total: total as f64,
+                        });
+                    }
+                };
+                bytes +=
+                    download_file(s, &entry.remote, &destination, cancel, &file_progress).await?;
+                progress(TransferEvent::Progress {
+                    bytes: bytes as f64,
+                    total: total as f64,
+                });
+            }
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::Cancelled);
+        }
+        Ok(bytes)
+    }
+    .await;
+    if result.is_err()
+        && let Err(error) = tokio::fs::remove_dir_all(local).await
+    {
+        tracing::warn!("Could not clean up cancelled folder download: {error}");
+    }
+    result
+}
+
+async fn download_file(
     s: &SftpSession,
     remote_path: &str,
     local: &Path,
@@ -414,6 +536,9 @@ pub async fn download(
                     total: total as f64,
                 });
             }
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::Cancelled);
         }
         dst.flush().await?;
         Ok(())

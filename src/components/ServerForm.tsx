@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Modal } from "./Modal";
 import { confirm } from "../lib/confirm";
+import { withCredentialAccess } from "../lib/connect";
 import { t, type TKey } from "../i18n";
 import { api, errorMessage } from "../lib/ipc";
 import { ALL_COLLECTORS, emptyServer } from "../lib/serverDefaults";
@@ -62,10 +63,11 @@ function SecretField({
   onChange: (v: string) => void;
 }) {
   const status = useSecretStatus(serverId);
+  const provider = useConfig((state) => state.view?.config.settings.secret_provider);
   const stored = kind === "password" ? status?.has_password : status?.has_passphrase;
   const toast = useUi((s) => s.toast);
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={provider === "bitwarden" ? t("vault.secretHint") : hint}>
       <div className="flex gap-2 items-center">
         <input
           type="password"
@@ -87,10 +89,12 @@ function SecretField({
             type="button"
             className="btn btn-ghost"
             onClick={() =>
-              api.checkSecret(serverId, kind).catch((e) => toast("error", errorMessage(e)))
+              withCredentialAccess(() => api.checkSecret(serverId, kind)).catch((e) =>
+                toast("error", errorMessage(e)),
+              )
             }
           >
-            {t("common.checkKeychain")}
+            {t(provider === "bitwarden" ? "vault.check" : "common.checkKeychain")}
           </button>
         )}
         {stored && (
@@ -98,7 +102,9 @@ function SecretField({
             type="button"
             className="btn btn-ghost text-err"
             onClick={() =>
-              api.deleteSecret(serverId, kind).catch((e) => toast("error", errorMessage(e)))
+              withCredentialAccess(() => api.deleteSecret(serverId, kind)).catch((e) =>
+                toast("error", errorMessage(e)),
+              )
             }
           >
             {t("common.clear")}
@@ -140,12 +146,15 @@ function ServerForm({ id }: { id: string | null }) {
         .split(",")
         .map((x) => x.trim())
         .filter(Boolean),
-      key_path: srv.auth === "key" ? srv.key_path : nullIfEmpty(srv.key_path ?? ""),
+      key_path: srv.auth === "password" ? null : nullIfEmpty(srv.key_path ?? ""),
     };
     try {
-      await api.upsertServer(server, isNew);
-      if (password) await api.setSecret(server.id, "password", password);
-      if (passphrase) await api.setSecret(server.id, "passphrase", passphrase);
+      const updated = await api.upsertServer(server, isNew);
+      useConfig.getState().set(updated);
+      if (server.auth === "password" && password)
+        await withCredentialAccess(() => api.setSecret(server.id, "password", password));
+      if (server.auth === "key" && passphrase)
+        await withCredentialAccess(() => api.setSecret(server.id, "passphrase", passphrase));
       setPassword("");
       setPassphrase("");
       toast("success", `${server.name} ✓`);
@@ -293,67 +302,75 @@ function ServerForm({ id }: { id: string | null }) {
           <div className="col-span-2">
             <select
               className="input"
+              aria-label={t("server.auth")}
               value={srv.auth}
-              onChange={(e) => up({ auth: e.target.value as ServerConfig["auth"] })}
+              onChange={(e) => {
+                up({ auth: e.target.value as ServerConfig["auth"], key_path: null });
+                setPassword("");
+                setPassphrase("");
+              }}
             >
               <option value="key">{t("server.auth.key")}</option>
               <option value="password">{t("server.auth.password")}</option>
+              <option value="agent">{t("server.auth.agent")}</option>
             </select>
           </div>
-          {srv.auth === "key" ? (
+          {srv.auth !== "password" ? (
             <div className="col-span-4">
               <input
                 className="input mono"
-                placeholder="~/.ssh/id_ed25519"
+                placeholder={srv.auth === "agent" ? "~/.ssh/id_ed25519.pub" : "~/.ssh/id_ed25519"}
                 value={srv.key_path ?? ""}
-                disabled={linked}
+                disabled={linked && srv.auth !== "agent"}
                 onChange={(e) => up({ key_path: e.target.value })}
-                aria-label={t("server.keyPath")}
+                aria-label={t(srv.auth === "agent" ? "server.agentKeyPath" : "server.keyPath")}
               />
             </div>
           ) : (
             <div className="col-span-4" />
           )}
-          <div className="col-span-6">
-            {srv.id && !isNew ? (
-              srv.auth === "password" ? (
-                <SecretField
-                  serverId={srv.id}
-                  kind="password"
-                  label={t("server.password")}
-                  hint={t("server.secretHint")}
-                  value={password}
-                  onChange={setPassword}
-                />
+          {srv.auth !== "agent" && (
+            <div className="col-span-6">
+              {srv.id && !isNew ? (
+                srv.auth === "password" ? (
+                  <SecretField
+                    serverId={srv.id}
+                    kind="password"
+                    label={t("server.password")}
+                    hint={t("server.secretHint")}
+                    value={password}
+                    onChange={setPassword}
+                  />
+                ) : (
+                  <SecretField
+                    serverId={srv.id}
+                    kind="passphrase"
+                    label={t("server.passphrase")}
+                    hint={t("server.passphraseHint")}
+                    value={passphrase}
+                    onChange={setPassphrase}
+                  />
+                )
               ) : (
-                <SecretField
-                  serverId={srv.id}
-                  kind="passphrase"
-                  label={t("server.passphrase")}
-                  hint={t("server.passphraseHint")}
-                  value={passphrase}
-                  onChange={setPassphrase}
-                />
-              )
-            ) : (
-              <Field
-                label={srv.auth === "password" ? t("server.password") : t("server.passphrase")}
-                hint={t("server.secretHint")}
-              >
-                <input
-                  type="password"
-                  autoComplete="off"
-                  className="input mono"
-                  value={srv.auth === "password" ? password : passphrase}
-                  onChange={(e) =>
-                    srv.auth === "password"
-                      ? setPassword(e.target.value)
-                      : setPassphrase(e.target.value)
-                  }
-                />
-              </Field>
-            )}
-          </div>
+                <Field
+                  label={srv.auth === "password" ? t("server.password") : t("server.passphrase")}
+                  hint={t("server.secretHint")}
+                >
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    className="input mono"
+                    value={srv.auth === "password" ? password : passphrase}
+                    onChange={(e) =>
+                      srv.auth === "password"
+                        ? setPassword(e.target.value)
+                        : setPassphrase(e.target.value)
+                    }
+                  />
+                </Field>
+              )}
+            </div>
+          )}
         </div>
       </Section>
 

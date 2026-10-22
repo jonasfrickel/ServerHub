@@ -10,6 +10,8 @@ export const ALL_COLLECTORS: CollectorKind[] = [
   "throttling",
   "docker",
   "wireguard",
+  "system",
+  "updates",
 ];
 
 export function emptyServer(): ServerConfig {
@@ -25,7 +27,7 @@ export function emptyServer(): ServerConfig {
     key_path: "~/.ssh/id_ed25519",
     network_aware: true,
     addresses: [{ type: "lan", host: "" }],
-    collectors: ["cpu", "memory", "temperature", "disk", "network"],
+    collectors: ["cpu", "memory", "temperature", "disk", "network", "system"],
     wireguard_cmd: null,
     poll_interval_s: null,
     http_checks: [],

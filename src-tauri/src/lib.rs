@@ -3,7 +3,9 @@
 pub mod checks;
 pub mod collectors;
 pub mod commands;
+pub mod config_sync;
 pub mod error;
+pub mod i18n;
 pub mod launcher;
 pub mod logging;
 pub mod monitor;
@@ -25,8 +27,13 @@ use crate::state::{AppPaths, AppState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let launch_launcher = launcher::requested(&std::env::args().collect::<Vec<_>>());
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if launcher::requested(&argv) {
+                launcher::show(app);
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -41,16 +48,20 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "launcher" => {
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if matches!(window.label(), "launcher" | "tray-panel") =>
+            {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            tauri::WindowEvent::Focused(false) if window.label() == "launcher" => {
+            tauri::WindowEvent::Focused(false)
+                if matches!(window.label(), "launcher" | "tray-panel") =>
+            {
                 let _ = window.hide();
             }
             _ => {}
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let paths = AppPaths::resolve(&handle)?;
             let guard = logging::init(&paths.log_dir);
@@ -77,11 +88,20 @@ pub fn run() {
             tray::init(&handle)?;
             ssh::watcher::spawn(handle.clone());
             monitor::start(&handle);
-            tray::show_main(&handle);
+            if launch_launcher {
+                launcher::show(&handle);
+            } else {
+                tray::show_main(&handle);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
+            commands::unlock_vault,
+            commands::lock_vault,
+            commands::unlock_credentials,
+            commands::lock_credentials,
+            commands::synchronize_config,
             commands::get_config,
             commands::check_secret,
             commands::reload_config,
@@ -122,12 +142,16 @@ pub fn run() {
             commands::sftp_delete,
             commands::sftp_upload,
             commands::sftp_download,
+            commands::sftp_drag_out,
             commands::sftp_cancel,
             commands::list_alerts,
             commands::clear_alerts,
             commands::wireguard_status,
             commands::wireguard_set,
             commands::show_launcher,
+            commands::show_main_window,
+            commands::upsert_link,
+            commands::delete_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ServerHub");

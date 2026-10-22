@@ -103,6 +103,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn touch_id_mode_never_prompts_during_status_polling() {
+        let directory = tempfile::tempdir().unwrap();
+        let wg = settings(directory.path(), PrivilegeMode::TouchId);
+        let platform = MockPlatform::default();
+        platform
+            .tunnel_addrs
+            .lock()
+            .push("10.20.30.3".parse().unwrap());
+        assert_eq!(status(&platform, &wg).await, TunnelState::Up);
+        assert!(platform.privileged.lock().is_empty());
+        set(&platform, &wg, true).await.unwrap();
+        assert_eq!(platform.privileged.lock()[0].1, PrivilegeMode::TouchId);
+    }
+
+    #[tokio::test]
     async fn up_down_use_privileged_argv() {
         let dir = tempfile::tempdir().unwrap();
         let wg = settings(dir.path(), PrivilegeMode::Sudoers);

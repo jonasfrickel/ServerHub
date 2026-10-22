@@ -1,14 +1,22 @@
+import { create } from "zustand";
 import { en, type TKey } from "./en";
+import { de } from "./de";
+import type { Language } from "../types/generated/Language";
 
 export type { TKey };
 
 type Dict = Record<TKey, string>;
 
-const locales: Record<string, Dict> = { en };
+const locales: Record<Language, Dict> = { en, de };
 let current: Dict = en;
 
+export const useLocale = create<{ code: Language }>(() => ({ code: "en" }));
+
 export function setLocale(code: string): void {
-  current = locales[code] ?? en;
+  const locale = code === "de" ? "de" : "en";
+  current = locales[locale];
+  document.documentElement.lang = locale;
+  useLocale.setState({ code: locale });
 }
 
 /** Translate a key, replacing `{name}` placeholders with params. */

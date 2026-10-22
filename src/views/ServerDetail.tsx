@@ -7,7 +7,7 @@ import { HttpTable } from "../components/HttpChips";
 import { t, type TKey } from "../i18n";
 import { confirm } from "../lib/confirm";
 import { withConnect } from "../lib/connect";
-import { fmtAgo, fmtBytes, fmtMs, fmtPct, fmtRate } from "../lib/format";
+import { fmtAgo, fmtBytes, fmtMs, fmtPct, fmtRate, fmtTime, fmtUptime } from "../lib/format";
 import { api, errorMessage } from "../lib/ipc";
 import { levelClass, stateKind, stateLabel, tierKind } from "../lib/serverState";
 import { useConfig, useServer } from "../store/config";
@@ -223,7 +223,7 @@ export function ServerDetailView({ id }: { id: string }) {
       {status?.ssh_error && !status.ssh_ok && (
         <div className="rounded-md border border-err/50 bg-err/10 px-3 py-2 text-[12px] flex items-center gap-2">
           <span className="text-err">
-            ■ {t("detail.sshError", { message: status.ssh_error.message })}
+            ■ {t("detail.sshError", { message: errorMessage(status.ssh_error) })}
           </span>
           {[
             "auth_failed",
@@ -237,6 +237,53 @@ export function ServerDetailView({ id }: { id: string }) {
             </button>
           )}
         </div>
+      )}
+
+      {(server.collectors.includes("system") || server.collectors.includes("updates")) && (
+        <dl
+          aria-label={t("detail.system")}
+          className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-5 gap-y-3 py-3 border-y border-border text-[12px]"
+        >
+          {server.collectors.includes("system") && (
+            <>
+              <div>
+                <dt className="text-muted">{t("metric.uptime")}</dt>
+                <dd className="mono mt-1">{fmtUptime(m?.uptime_s)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">{t("metric.loadAverage")}</dt>
+                <dd className="mono mt-1">
+                  {m?.load_average
+                    ? [m.load_average.one, m.load_average.five, m.load_average.fifteen]
+                        .map((value) => value.toFixed(2))
+                        .join(" / ")
+                    : "–"}
+                </dd>
+              </div>
+            </>
+          )}
+          {server.collectors.includes("updates") && (
+            <>
+              <div>
+                <dt className="text-muted">{t("metric.securityUpdates")}</dt>
+                <dd className={`mono mt-1 ${m?.security_updates?.security ? "text-warn" : ""}`}>
+                  {m?.security_updates
+                    ? t("metric.updatesCount", {
+                        security: m.security_updates.security,
+                        total: m.security_updates.total,
+                      })
+                    : t("detail.noData")}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">{t("metric.updatesAsOf")}</dt>
+                <dd className="mono mt-1">
+                  {m?.security_updates?.updated_at ? fmtTime(m.security_updates.updated_at) : "–"}
+                </dd>
+              </div>
+            </>
+          )}
+        </dl>
       )}
 
       <div className="flex items-center gap-2">

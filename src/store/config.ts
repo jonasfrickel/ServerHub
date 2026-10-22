@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { ConfigView } from "../types/generated/ConfigView";
 import type { ServerConfig } from "../types/generated/ServerConfig";
 import { api, EVENTS, on } from "../lib/ipc";
+import { setLocale } from "../i18n";
 
 interface ConfigState {
   view: ConfigView | null;
@@ -11,18 +12,21 @@ interface ConfigState {
   subscribe: () => Promise<() => void>;
 }
 
-export const useConfig = create<ConfigState>((set) => ({
+export const useConfig = create<ConfigState>((set, get) => ({
   view: null,
   loadError: null,
-  set: (view) => set({ view, loadError: null }),
+  set: (view) => {
+    setLocale(view.config.settings.language);
+    set({ view, loadError: null });
+  },
   load: async () => {
     try {
-      set({ view: await api.getConfig(), loadError: null });
+      get().set(await api.getConfig());
     } catch (e) {
       set({ loadError: String(e) });
     }
   },
-  subscribe: async () => on<ConfigView>(EVENTS.config, (view) => set({ view })),
+  subscribe: async () => on<ConfigView>(EVENTS.config, (view) => get().set(view)),
 }));
 
 export const useServers = (): ServerConfig[] => useConfig((s) => s.view?.config.servers ?? EMPTY);

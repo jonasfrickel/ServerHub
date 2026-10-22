@@ -11,7 +11,7 @@ import { TerminalsView } from "./views/Terminals";
 import { SftpView } from "./views/Sftp";
 import { AlertsView } from "./views/Alerts";
 import { setVpn } from "./lib/wireguard";
-import { t } from "./i18n";
+import { t, useLocale } from "./i18n";
 import { api, errorMessage, on } from "./lib/ipc";
 import { useConfig } from "./store/config";
 import { useStatus } from "./store/status";
@@ -20,6 +20,7 @@ import { useUi } from "./store/ui";
 import { useTerminals } from "./store/terminals";
 import { DashboardView } from "./views/Dashboard";
 import { SettingsView } from "./views/Settings";
+import { LinksView } from "./views/Links";
 import type { ServerConfig } from "./types/generated/ServerConfig";
 
 function ConfigErrorBanner() {
@@ -49,6 +50,8 @@ function Content() {
     switch (view.kind) {
       case "settings":
         return <SettingsView />;
+      case "links":
+        return <LinksView key={view.create ? "create-link" : "links"} create={view.create} />;
       case "audit":
         return <AuditLogView />;
       case "alerts":
@@ -99,6 +102,7 @@ function useVisibilityReporting() {
 }
 
 export default function App() {
+  useLocale();
   const { load, subscribe, view } = useConfig();
   const loadError = useConfig((s) => s.loadError);
   const navigate = useUi((s) => s.navigate);
@@ -122,12 +126,26 @@ export default function App() {
 
   useEffect(() => {
     const run = async (type: string, id?: string) => {
-      if (type === "wg") {
-        void setVpn(useStatus.getState().context.tunnel !== "up");
+      if (
+        ["settings", "terminal", "sftp", "detail", "links", "links-new", "vpn-disconnect"].includes(
+          type,
+        ) ||
+        (type === "wg" && useStatus.getState().context.tunnel === "up")
+      ) {
+        await invoke("show_main_window");
+      }
+      if (type === "wg" || type === "vpn-connect" || type === "vpn-disconnect") {
+        await setVpn(
+          type === "vpn-connect" || (type === "wg" && useStatus.getState().context.tunnel !== "up"),
+        );
       } else if (type === "refresh") {
         await invoke("refresh_all");
+      } else if (type === "refresh-server" && id) {
+        await invoke("refresh_server", { serverId: id, force: true });
       } else if (type === "settings") {
         navigate({ kind: "settings" });
+      } else if (type === "links" || type === "links-new") {
+        navigate({ kind: "links", create: type === "links-new" });
       } else if (id && type === "external") {
         await api.openExternal(id);
       } else if (id && type === "terminal") {

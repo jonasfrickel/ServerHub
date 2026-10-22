@@ -7,12 +7,13 @@ import "./styles.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing");
+const surface = new URLSearchParams(location.search).get("window");
 
 createRoot(root).render(
   <StrictMode>
     <CrashBoundary>
-      {new URLSearchParams(location.search).get("window") === "launcher" ? (
-        <LauncherView />
+      {surface === "launcher" || surface === "tray" ? (
+        <LauncherView presentation={surface === "tray" ? "tray" : "launcher"} />
       ) : (
         <App />
       )}

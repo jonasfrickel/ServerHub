@@ -17,6 +17,11 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
+use russh::keys::ssh_key::{
+    Certificate,
+    certificate::CertType,
+    known_hosts::{HostPatterns, KnownHosts, Marker},
+};
 use russh::keys::{HashAlg, PublicKey};
 use serde::Serialize;
 use ts_rs::TS;
@@ -152,6 +157,82 @@ impl HostKeyStore {
             }
         }
         Ok(Verdict::Unknown)
+    }
+
+    pub fn check_certificate(
+        &self,
+        host: &str,
+        port: u16,
+        certificate: &Certificate,
+    ) -> AppResult<()> {
+        let invalid = || {
+            AppError::InvalidInput(
+            "The SSH host certificate could not be verified. Check its trusted CA, hostname, validity and revocation status.".into()
+        )
+        };
+        if certificate.cert_type() != CertType::Host
+            || !certificate.critical_options().is_empty()
+            || !certificate
+                .valid_principals()
+                .iter()
+                .any(|principal| principal.eq_ignore_ascii_case(host))
+        {
+            return Err(invalid());
+        }
+        let _guard = self.lock.lock();
+        let mut paths = vec![self.path.clone()];
+        if let Some(system) = self.system.lock().clone() {
+            paths.push(system);
+        }
+        let mut authorities = Vec::new();
+        let target = host_pattern(host, port).to_ascii_lowercase();
+        for path in paths {
+            let contents = match std::fs::read_to_string(path) {
+                Ok(contents) => contents,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(invalid()),
+            };
+            for entry in KnownHosts::new(&contents) {
+                let entry = entry.map_err(|_| invalid())?;
+                match entry.marker() {
+                    Some(Marker::Revoked)
+                        if entry.public_key().key_data() == certificate.signature_key()
+                            || entry.public_key().key_data() == certificate.public_key() =>
+                    {
+                        return Err(invalid());
+                    }
+                    Some(Marker::CertAuthority) => {
+                        if let HostPatterns::Patterns(patterns) = entry.host_patterns() {
+                            let mut matched = false;
+                            let mut excluded = false;
+                            for pattern in patterns {
+                                let (negated, pattern) = match pattern.strip_prefix('!') {
+                                    Some(pattern) => (true, pattern),
+                                    None => (false, pattern.as_str()),
+                                };
+                                if super::ssh_config::glob_match(
+                                    &pattern.to_ascii_lowercase(),
+                                    &target,
+                                ) {
+                                    if negated {
+                                        excluded = true;
+                                    } else {
+                                        matched = true;
+                                    }
+                                }
+                            }
+                            if matched && !excluded {
+                                authorities.push(entry.public_key().fingerprint(HashAlg::Sha256));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        certificate
+            .validate(authorities.iter())
+            .map_err(|_| invalid())
     }
 
     pub fn trust(&self, host: &str, port: u16, key: &PublicKey) -> AppResult<()> {

@@ -5,6 +5,11 @@
 # Never put passwords or passphrases in this file – they live in the Keychain.
 version: 1
 settings:
+  language: en # en | de
+  secret_provider: keychain # keychain | bitwarden
+  bitwarden_cli: "/opt/homebrew/bin/bw"
+  require_device_auth: false
+  config_sync_dir: null # opt-in; choose an existing iCloud/shared folder in Settings
   poll_interval_s: 20
   history_retention_h: 24
   default_terminal: integrated # integrated | terminal_app | iterm2 | ghostty
@@ -18,7 +23,7 @@ settings:
     up_cmd: "/opt/homebrew/bin/wg-quick up {conf}"
     down_cmd: "/opt/homebrew/bin/wg-quick down {conf}"
     status_cmd: "/opt/homebrew/bin/wg show interfaces"
-    privilege_mode: osascript # osascript | sudoers
+    privilege_mode: osascript # osascript | sudoers | touch_id (macOS sudo/PAM)
     check_host: "10.8.0.1"
   thresholds:
     temp_c: 70

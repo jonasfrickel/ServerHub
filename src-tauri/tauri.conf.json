@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "ServerHub",
         "width": 1280,
         "height": 820,
@@ -28,13 +29,28 @@
         "title": "ServerHub Launcher",
         "url": "index.html?window=launcher",
         "width": 640,
-        "height": 430,
+        "height": 540,
+        "minWidth": 360,
+        "minHeight": 430,
         "visible": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "decorations": false,
         "center": true,
-        "backgroundColor": "#181b1f"
+        "backgroundColor": "#171c1e"
+      },
+      {
+        "label": "tray-panel",
+        "title": "ServerHub",
+        "url": "index.html?window=tray",
+        "width": 440,
+        "height": 620,
+        "visible": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "decorations": false,
+        "resizable": false,
+        "backgroundColor": "#171c1e"
       }
     ],
     "security": {

@@ -22,13 +22,29 @@ export function isUserError(e: unknown): e is UserError {
 
 /** Human-readable message for any error thrown by `invoke`. */
 export function errorMessage(e: unknown): string {
-  if (isUserError(e)) return e.message || tDyn(`error.${e.kind}`, t("error.generic"));
+  if (isUserError(e)) {
+    if (e.kind === "config_invalid") return e.message || t("error.config_invalid");
+    return tDyn(`error.${e.kind}`, e.message || t("error.generic"));
+  }
   if (e instanceof Error) return e.message;
   if (typeof e === "string") return e;
   return t("error.generic");
 }
 
 export const api = {
+  upsertLink: (
+    link: import("../types/generated/Link").Link,
+    serverId: string | null,
+    previous: import("../types/generated/LinkLocation").LinkLocation | null,
+  ) => invoke<ConfigView>("upsert_link", { link, serverId, previous }),
+  deleteLink: (location: import("../types/generated/LinkLocation").LinkLocation) =>
+    invoke<ConfigView>("delete_link", { location }),
+  synchronizeConfig: () =>
+    invoke<import("../types/generated/ConfigSyncResult").ConfigSyncResult>("synchronize_config"),
+  unlockCredentials: () => invoke<boolean>("unlock_credentials"),
+  lockCredentials: () => invoke<null>("lock_credentials"),
+  unlockVault: () => invoke<boolean>("unlock_vault"),
+  lockVault: () => invoke<null>("lock_vault"),
   appInfo: () => invoke<AppInfo>("get_app_info"),
   getConfig: () => invoke<ConfigView>("get_config"),
   checkSecret: (serverId: string, kind: SecretKind) =>

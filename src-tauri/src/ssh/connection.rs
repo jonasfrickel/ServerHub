@@ -101,20 +101,21 @@ impl Connection {
                         },
                         Some(Box::new(k)),
                     ),
+                    Some(HostKeyOutcome::CertificateRejected(message)) => {
+                        (AppError::InvalidInput(message), None)
+                    }
                     Some(HostKeyOutcome::Error(m)) => (AppError::Ssh(m), None),
                     _ => (map_connect_error(e), None),
                 });
             }
         };
-        let auth_res = tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            auth.authenticate(&mut handle, &target.user),
-        )
-        .await
-        .unwrap_or(Err(AppError::Timeout));
+        let auth_res =
+            tokio::time::timeout(auth.timeout(), auth.authenticate(&mut handle, &target.user))
+                .await
+                .unwrap_or(Err(AppError::Timeout));
         if let Err(e) = auth_res {
             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-            return Err((e, None));
+            return Err((map_auth_error(e), None));
         }
         tracing::info!(host = %target.host, port = target.port, user = %target.user, method = auth.kind(), "ssh connected");
         Ok(Self { handle, target })
@@ -174,5 +175,44 @@ fn map_connect_error(e: russh::Error) -> AppError {
         russh::Error::IO(io) => AppError::Connection(io.to_string()),
         russh::Error::ConnectionTimeout => AppError::Timeout,
         other => AppError::Connection(other.to_string()),
+    }
+}
+
+fn map_auth_error(error: AppError) -> AppError {
+    if matches!(error, AppError::AuthFailed | AppError::InvalidInput(_)) {
+        error
+    } else {
+        tracing::warn!("SSH authentication interrupted: {error}");
+        AppError::AuthInterrupted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_authentication_requires_explicit_retry() {
+        for error in [
+            AppError::Timeout,
+            AppError::Ssh("connection closed".into()),
+            AppError::Connection("connection reset".into()),
+        ] {
+            let mapped = map_auth_error(error);
+            assert!(matches!(mapped, AppError::AuthInterrupted));
+            assert!(crate::ssh::pool::needs_user_action(&mapped));
+            assert_eq!(
+                crate::error::UserError::from(&mapped).kind,
+                "auth_interrupted"
+            );
+        }
+        assert!(matches!(
+            map_auth_error(AppError::AuthFailed),
+            AppError::AuthFailed
+        ));
+        assert!(matches!(
+            map_auth_error(AppError::InvalidInput("SSH agent unavailable".into())),
+            AppError::InvalidInput(_)
+        ));
     }
 }

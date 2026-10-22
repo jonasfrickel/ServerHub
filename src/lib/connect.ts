@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, isUserError } from "./ipc";
+import { api, isUserError, errorMessage } from "./ipc";
 import type { SecretKind } from "../types/generated/SecretKind";
 import { useConfig } from "../store/config";
 import { t } from "../i18n";
@@ -86,10 +86,28 @@ export async function enterSessionSecret(serverId: string, secret: SecretKind): 
  * credential problems (TOFU confirmation, changed-key block, passphrase/password
  * prompts), retrying the action afterwards.
  */
+export async function withCredentialAccess<T>(action: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await action();
+    } catch (error) {
+      if (!isUserError(error)) throw error;
+      const unlock =
+        error.kind === "device_auth_required"
+          ? api.unlockCredentials
+          : error.kind === "vault_locked"
+            ? api.unlockVault
+            : null;
+      if (!unlock || !(await unlock())) throw error;
+    }
+  }
+  return action();
+}
+
 export async function withConnect<T>(serverId: string, action: () => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      return await action();
+      return await withCredentialAccess(action);
     } catch (e) {
       if (!isUserError(e)) throw e;
       if (e.kind === "host_key_unknown") {
@@ -125,7 +143,12 @@ export async function withConnect<T>(serverId: string, action: () => Promise<T>)
         e.kind === "auth_failed"
       ) {
         const auth = useConfig.getState().view?.config.servers.find((s) => s.id === serverId)?.auth;
+        if (auth === "agent") throw e;
         if (e.kind === "auth_failed" && auth !== "password") throw e;
+        const storeUnavailable =
+          useConfig.getState().view?.config.settings?.secret_provider === "bitwarden"
+            ? t("vault.unavailable")
+            : t("secret.keychainUnavailable");
         const secret: SecretKind =
           e.kind === "passphrase_required" ||
           ((e.kind === "secret_store" || e.kind === "auth_failed") && auth === "key")
@@ -133,9 +156,9 @@ export async function withConnect<T>(serverId: string, action: () => Promise<T>)
             : "password";
         let error: string | undefined =
           e.kind === "secret_store"
-            ? t("secret.keychainUnavailable")
+            ? storeUnavailable
             : e.kind === "auth_failed"
-              ? e.message
+              ? errorMessage(e)
               : undefined;
         let allowRemember = e.kind !== "secret_store" && e.kind !== "auth_failed";
         for (;;) {
@@ -156,7 +179,7 @@ export async function withConnect<T>(serverId: string, action: () => Promise<T>)
               isUserError(err) &&
               (err.kind === "passphrase_required" || err.kind === "secret_store")
             ) {
-              error = err.kind === "secret_store" ? t("secret.keychainUnavailable") : err.message;
+              error = err.kind === "secret_store" ? storeUnavailable : errorMessage(err);
               allowRemember = false;
               continue;
             }
