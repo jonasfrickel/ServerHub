@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and release
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -20,6 +26,8 @@ jobs:
     steps:
       - name: Check out tagged source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -32,11 +40,28 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
-      - name: Verify release tag matches app versions
+      - name: Resolve release tag
+        id: release
         shell: bash
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag_version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            release_tag="$RELEASE_TAG_INPUT"
+          else
+            release_tag="$GITHUB_REF_NAME"
+          fi
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release tag matches app versions
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag_version="${RELEASE_TAG#v}"
           package_version="$(node -p 'require("./package.json").version')"
           tauri_version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)"
@@ -53,12 +78,14 @@ jobs:
       - name: Verify and rename DMG
         id: dmg
         shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           images=(src-tauri/target/release/bundle/dmg/*.dmg)
           [[ ${#images[@]} -eq 1 ]]
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           asset="ServerHub_${version}_aarch64.dmg"
           mv "${images[0]}" "src-tauri/target/release/bundle/dmg/$asset"
           echo "asset=src-tauri/target/release/bundle/dmg/$asset" >> "$GITHUB_OUTPUT"
@@ -66,7 +93,8 @@ jobs:
       - name: Publish GitHub Release with DMG
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "${{ steps.dmg.outputs.asset }}" \
-            --title "ServerHub ${GITHUB_REF_NAME#v}" \
+          gh release create "$RELEASE_TAG" "${{ steps.dmg.outputs.asset }}" \
+            --title "ServerHub ${RELEASE_TAG#v}" \
             --notes "Apple Silicon macOS disk image. This build is unsigned and not notarized; macOS Gatekeeper may require you to confirm opening it. See the repository README for security notes."

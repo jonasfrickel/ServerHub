@@ -101,6 +101,8 @@ Pushing the tag starts an Apple Silicon macOS build. Actions checks all three
 versions, builds the `.app` and `.dmg`, and attaches
 `ServerHub_<version>_aarch64.dmg` to a GitHub Release. It uses the repository's
 short-lived `GITHUB_TOKEN`; no personal access token or signing secret is needed.
+The same workflow can also be started from **Actions → macOS release → Run
+workflow** by entering an existing version tag.
 Because the repository is private, only people with repository access can see or
 download the release. GitHub-hosted macOS Actions minutes may count against your
 plan. The artifact is currently unsigned and not notarized, so Gatekeeper may
