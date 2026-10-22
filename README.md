@@ -85,6 +85,28 @@ xattr -dr com.apple.quarantine "src-tauri/target/release/bundle/macos/ServerHub.
 Do not disable Gatekeeper globally. For distribution, sign and notarize the
 app under your own Apple Developer identity first.
 
+#### Publish a release DMG on GitHub
+
+The private repository has a GitHub Actions workflow at
+`.github/workflows/release-macos.yml`. After the workflow itself and the release
+source are committed and pushed, publish a version tag whose number matches
+`package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Pushing the tag starts an Apple Silicon macOS build. Actions checks all three
+versions, builds the `.app` and `.dmg`, and attaches
+`ServerHub_<version>_aarch64.dmg` to a GitHub Release. It uses the repository's
+short-lived `GITHUB_TOKEN`; no personal access token or signing secret is needed.
+Because the repository is private, only people with repository access can see or
+download the release. GitHub-hosted macOS Actions minutes may count against your
+plan. The artifact is currently unsigned and not notarized, so Gatekeeper may
+require confirmation; public distribution should wait for Apple Developer
+signing/notarization and a final license.
+
 The app creates a commented config in
 `~/Library/Application Support/ServerHub/config.yaml` on first start.
 Its database, host keys and rolling logs are in the app data directory

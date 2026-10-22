@@ -1,0 +1,72 @@
+name: macOS release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Apple Silicon DMG
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Verify release tag matches app versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          package_version="$(node -p 'require("./package.json").version')"
+          tauri_version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          [[ "$tag_version" == "$package_version" ]]
+          [[ "$tag_version" == "$tauri_version" ]]
+          [[ "$tag_version" == "$cargo_version" ]]
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build app and DMG
+        run: npm run tauri build -- --bundles app,dmg
+
+      - name: Verify and rename DMG
+        id: dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/release/bundle/dmg/*.dmg)
+          [[ ${#images[@]} -eq 1 ]]
+          version="${GITHUB_REF_NAME#v}"
+          asset="ServerHub_${version}_aarch64.dmg"
+          mv "${images[0]}" "src-tauri/target/release/bundle/dmg/$asset"
+          echo "asset=src-tauri/target/release/bundle/dmg/$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release with DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.dmg.outputs.asset }}" \
+            --title "ServerHub ${GITHUB_REF_NAME#v}" \
+            --notes "Apple Silicon macOS disk image. This build is unsigned and not notarized; macOS Gatekeeper may require you to confirm opening it. See the repository README for security notes."
