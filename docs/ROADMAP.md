@@ -4,8 +4,8 @@ Remaining release and integration verification:
 
 - **Hardware-backed SSH verification**: SSH-agent signing is implemented and tested with isolated software identities. Verify supported YubiKey/Secure Enclave providers and their PIN/touch prompts manually before claiming hardware support.
 - **Native acceptance**: verify real Bitwarden/Vaultwarden, Touch ID/macOS-password dialogs, Finder folder promises, Raycast cold/warm launches and iCloud propagation using the manual checklist. Automated tests deliberately do not use live accounts or real servers.
-- **First hosted DMG release**: publish a `vX.Y.Z` tag after committing the release workflow and matching versions in npm, Cargo and Tauri; verify the private release asset and installation flow.
-- **Release identity and license**: owner-selected stable signing/notarization credentials and a final license are still required before public distribution.
+- **First hosted DMG release**: publish a `vX.Y.Z` tag after committing the release workflow and matching versions in npm, Cargo and Tauri; verify the GitHub Release asset (`ServerHub_<version>_aarch64.dmg` + `SHA256SUMS.txt`) and installation flow.
+- **Release identity and signing**: Apple Developer ID signing/notarization and Intel/universal build verification remain open for future non-preview releases. ServerHub is released under the [MIT License](../LICENSE).
 - **Optional future extensions**: automatic configuration merging, hashed CA scopes and following symlinks during recursive downloads are deliberately not enabled.
 
 ## Completed Follow-Ups
@@ -24,6 +24,6 @@ Remaining release and integration verification:
 - **Manual iCloud/shared-folder sync**: explicit folder/save/sync steps, local baseline, review/conflict outcomes, local-only credential-provider/security settings and no background uploads. Tests use temporary local folders.
 - **Raycast**: local Script Command with an exact native `--launcher` flag, cold/warm launch handling and no credential/cloud access in the script.
 - **Structured diagnostics**: stable frontend error kinds follow the selected language in cards/dialogs; raw technical diagnostics remain available as safe fallbacks.
-- **GitHub DMG release automation**: pushing a matching `v*` tag builds the Apple Silicon app and DMG on `macos-14`, then attaches the DMG to a private GitHub Release using the repository-scoped token. No signing secrets are configured.
+- **GitHub DMG release automation**: pushing a matching `v*` tag runs CI checks, builds the Apple Silicon app and DMG on `macos-14`, generates `SHA256SUMS.txt`, and attaches both to a GitHub Release using the repository-scoped token. No signing secrets are configured.
 
-Contributions need tests, dependency vetting, code review and a pull request; the repository currently has no final open-source license.
+Contributions need tests, dependency vetting, code review and a pull request under the [MIT License](../LICENSE). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [SECURITY.md](../SECURITY.md).

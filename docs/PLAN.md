@@ -39,7 +39,7 @@ src-tauri/src/
   network_context/           context detection + address selection
   wireguard/                 up/down/status with privilege modes
   storage/                   config (YAML), sqlite (history, alerts), audit log
-  secrets/                   SecretStore trait, keychain, memory mock, bitwarden stub
+  secrets/                   SecretStore trait, keychain, memory mock, bitwarden CLI provider, device auth
   notify/                    alert rules, debounce, history
   monitor/                   poll scheduler, reachability aggregation, event emission
   platform/                  Platform trait: macOS impl + mock impl
@@ -53,16 +53,15 @@ src-tauri/src/
   (cfg macOS) and `MockPlatform` (tests, Linux).
 - **Secrets**: `trait SecretStore { get, set, delete, has }`. `KeychainStore` (service `ServerHub`,
   account = `<server_id>` / `<server_id>:passphrase`), `MemoryStore` (tests/Linux),
-  `BitwardenStore` (stub, ROADMAP). Secrets are wrapped in `SecretString` (zeroize, redacted
+  `BitwardenStore` (CLI provider with native hidden-input unlock — see Section 6). Secrets are wrapped in `SecretString` (zeroize, redacted
   Debug/Display) and never cross the IPC boundary; the frontend only sees `has_secret`.
-- **Auth**: `trait AuthMethod` with `Password`, `KeyFile { path, passphrase }`; an `Agent`
-  variant is prepared (ROADMAP).
+- **Auth**: `trait AuthMethod` with `Password`, `KeyFile { path, passphrase }`, and `Agent` (see Section 5).
 - **Host keys**: own OpenSSH-format `known_hosts` in the app data dir; `~/.ssh/known_hosts`
   optionally used as a read-only trusted source (incl. hashed entries). Unknown key → connection
   is aborted with `HostKeyUnknown { fingerprint }`; the UI asks, then calls `trust_host_key` and
   retries. Mismatch → hard `HostKeyMismatch` error; only an explicit "remove stored key" unlocks.
-  Host certificates are rejected before TOFU, even if their embedded key is already trusted;
-  certificate support requires full CA/principal/validity verification first.
+  Host certificates never fall back to TOFU and require explicit host-scoped `@cert-authority`
+  CA trust plus full principal, signature and validity verification (see Section 6).
 - **Connection pool**: one persistent russh session per server, keepalive, reconnect with
   exponential backoff (2 s … 5 min). Metric polls, PTYs and SFTP all multiplex channels over it.
 - **Metrics**: one combined script per poll in one exec channel with `@@SECTION:<name>@@`

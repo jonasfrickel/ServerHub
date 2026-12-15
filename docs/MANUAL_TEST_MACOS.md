@@ -6,9 +6,9 @@ before release. **Never use real credentials in logs or bug reports.**
 
 ## Permissions and packaging
 
-- [ ] Commit/push the release workflow, set the same new version in package/Cargo/Tauri manifests, then push a matching `vX.Y.Z` tag. Verify GitHub Actions succeeds and attaches exactly one `ServerHub_<version>_aarch64.dmg` to the private Release. Confirm an account without repository access cannot download it. Download/install on a second Apple Silicon Mac and verify the unsigned Gatekeeper flow.
+- [ ] Commit/push the release workflow, set the same new version in package/Cargo/Tauri manifests, then push a matching `vX.Y.Z` tag. Verify GitHub Actions succeeds and attaches `ServerHub_<version>_aarch64.dmg` and `SHA256SUMS.txt` to the GitHub Release. Download/install on a second Apple Silicon Mac, verify the SHA-256 checksum, and check the unsigned Gatekeeper flow.
 - [ ] Run `npm run tauri build`; open `src-tauri/target/release/bundle/macos/ServerHub.app` (unsigned: right-click → Open). Check the menu-bar icon appears and the main window opens.
-- [ ] On the first LAN connection, grant **Local Network** permission to ServerHub. In development, grant permission to the launching app (Terminal/Devin); verify from Terminal.app independently. A previously observed Raspberry Pi on the LAN could be resolved by ARP but neither pinged nor contacted on port 22 from the development process; this remains **unverified**, not a confirmed macOS privacy bug.
+- [ ] On the first LAN connection, grant **Local Network** permission to ServerHub. In development, grant permission to the launching app (Terminal/IDE); verify from Terminal.app independently.
 - [ ] Close the main window: it must hide, continue monitoring and stay in the menu bar; select “Open ServerHub” to restore it; “Quit” must terminate it.
 - [ ] Check menu-bar icon colors for all-OK, degraded, offline and unknown states, status menu values, VPN toggle and SSH actions.
 - [ ] Give Notification permission when macOS asks. Check offline after two polls, recovery, debounce, thresholds and notification history.

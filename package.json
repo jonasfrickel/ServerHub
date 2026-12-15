@@ -2,6 +2,17 @@
   "name": "serverhub",
   "private": true,
   "version": "0.1.0",
+  "description": "Local-first macOS SSH client and homelab dashboard",
+  "license": "MIT",
+  "author": "Jonas Frickel",
+  "homepage": "https://github.com/jonasfrickel/ServerHub#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jonasfrickel/ServerHub.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jonasfrickel/ServerHub/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"

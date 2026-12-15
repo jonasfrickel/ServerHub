@@ -34,31 +34,31 @@ servers:
   - id: pi
     name: "Raspberry Pi"
     icon: "🍓"
-    user: jo
+    user: pi
     port: 22
-    auth: key # key | password
+    auth: key # key | password | agent
     key_path: "~/.ssh/id_ed25519"
     network_aware: true
     addresses:
-      - { type: lan, host: "192.168.2.65" }
+      - { type: lan, host: "192.168.1.10" }
       - { type: wireguard, host: "10.8.0.1" }
     collectors: [cpu, memory, temperature, disk, network, throttling, docker, wireguard]
     wireguard_cmd: "docker exec wg-easy wg show all dump"
     http_checks:
       - { name: "Vaultwarden", public_url: "https://vault.example.com", expect: [200] }
-      - { name: "Home Assistant", lan_url: "http://192.168.2.65:8123" }
+      - { name: "Home Assistant", lan_url: "http://192.168.1.10:8123" }
     links:
-      - { name: "Portainer", icon: "🐳", lan_url: "https://192.168.2.65:9443" }
+      - { name: "Portainer", icon: "🐳", lan_url: "https://192.168.1.10:9443" }
       - {
           name: "Home Assistant",
           icon: "🏠",
-          lan_url: "http://192.168.2.65:8123",
+          lan_url: "http://192.168.1.10:8123",
           public_url: "https://ha.example.com",
         }
       - { name: "Vaultwarden", icon: "🔐", public_url: "https://vault.example.com" }
-      - { name: "Nginx Proxy Manager", icon: "🌐", lan_url: "http://192.168.2.65:81" }
-      - { name: "Pi-hole", icon: "🛡️", lan_url: "http://192.168.2.65:8080/admin" }
-      - { name: "wg-easy", icon: "🔑", lan_url: "http://192.168.2.65:51821" }
+      - { name: "Nginx Proxy Manager", icon: "🌐", lan_url: "http://192.168.1.10:81" }
+      - { name: "Pi-hole", icon: "🛡️", lan_url: "http://192.168.1.10:8080/admin" }
+      - { name: "wg-easy", icon: "🔑", lan_url: "http://192.168.1.10:51821" }
   - id: oracle
     name: "Oracle Backup"
     icon: "☁️"

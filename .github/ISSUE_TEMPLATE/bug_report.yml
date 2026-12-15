@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in ServerHub
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please check existing issues first, and **never** include real passwords, private SSH keys, Bitwarden tokens, or unredacted `config.yaml` files.
+  - type: input
+    id: version
+    attributes:
+      label: ServerHub version
+      placeholder: e.g. 0.1.0 (DMG or local build)
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version & chip
+      placeholder: e.g. macOS 15.2 on Apple M2
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ServerHub
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant redacted logs or screenshots
+      description: Optional. Scrub any real hostnames, usernames, IP addresses, or credentials before pasting.
+      render: text
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: I confirm this report contains no passwords, private keys, tokens, or unredacted `config.yaml` data.
+          required: true

@@ -5,10 +5,12 @@ terminal tabs, SFTP file browsing, agentless Linux monitoring, notification
 rules, a menu-bar status icon and a keyboard launcher. **No cloud backend,
 telemetry or account is required.**
 
-> Status: development build. Use the included Docker test server first.
-> The app is not signed or notarized, macOS UI integrations need the
-> [manual tests](docs/MANUAL_TEST_MACOS.md), and the final license has not
-> been selected.
+> **Preview release (`v0.1.0`, MIT License):** macOS Apple Silicon preview build.
+> Prebuilt DMGs are currently **unsigned and not notarized** — see the
+> [Install](#install-macos-apple-silicon) section for Gatekeeper instructions,
+> and [docs/MANUAL_TEST_MACOS.md](docs/MANUAL_TEST_MACOS.md) for the native
+> macOS acceptance checklist. Use `scripts/dev-local.sh` with the included
+> Docker test server to try ServerHub safely before adding real hosts.
 
 ## Features
 
@@ -52,6 +54,32 @@ telemetry or account is required.**
   opener permissions, including the custom tray window. Failed openings show an
   error instead of silently failing. File/program URL schemes remain disabled.
 
+## Install (macOS Apple Silicon)
+
+1. Download `ServerHub_<version>_aarch64.dmg` and `SHA256SUMS.txt` from the
+   [GitHub Releases](https://github.com/jonasfrickel/ServerHub/releases) page.
+2. Verify the download checksum in Terminal before opening:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+
+3. Open the `.dmg` and drag **ServerHub.app** into `/Applications`.
+4. Because preview builds are currently **unsigned and not notarized**, macOS
+   Gatekeeper will ask you to confirm before the first launch:
+   - Try opening ServerHub once, then open **System Settings → Privacy &
+     Security** and click **Open Anyway**, **or**
+   - After verifying the `SHA256SUMS.txt` checksum above, remove the quarantine
+     attribute:
+
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/ServerHub.app
+     ```
+
+   Do not disable Gatekeeper globally. Unsigned updates will also prompt macOS
+   to re-confirm Keychain and Local Network permissions until signed releases
+   are available.
+
 ## Requirements
 
 - macOS 12+ (Apple Silicon; Intel/universal builds are not verified).
@@ -64,8 +92,8 @@ telemetry or account is required.**
 ## Build on macOS
 
 ```sh
-git clone <your-repository-url> serverhub
-cd serverhub
+git clone https://github.com/jonasfrickel/ServerHub.git
+cd ServerHub
 npm ci
 npm run tauri dev
 # In a second step, make the release build:
@@ -74,9 +102,9 @@ npm run tauri build
 
 The unsigned `.app` is at
 `src-tauri/target/release/bundle/macos/ServerHub.app`; the `.dmg` is at
-`src-tauri/target/release/bundle/dmg/`. macOS Gatekeeper may block an unsigned
-app: right-click → **Open** and confirm. Alternatively, for a build you
-personally produced and trust, remove the quarantine attribute:
+`src-tauri/target/release/bundle/dmg/`. For a build you personally produced and
+trust, confirm via **System Settings → Privacy & Security → Open Anyway** or
+remove the quarantine attribute:
 
 ```sh
 xattr -dr com.apple.quarantine "src-tauri/target/release/bundle/macos/ServerHub.app"
@@ -85,29 +113,24 @@ xattr -dr com.apple.quarantine "src-tauri/target/release/bundle/macos/ServerHub.
 Do not disable Gatekeeper globally. For distribution, sign and notarize the
 app under your own Apple Developer identity first.
 
-#### Publish a release DMG on GitHub
+### Releases
 
-The private repository has a GitHub Actions workflow at
-`.github/workflows/release-macos.yml`. After the workflow itself and the release
-source are committed and pushed, publish a version tag whose number matches
-`package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`:
+GitHub Actions (`.github/workflows/release-macos.yml`) builds Apple Silicon
+releases automatically when a matching `v*` tag is pushed (or started manually
+via **Actions → macOS release → Run workflow**). Keep the version identical in
+`package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, then
+push the tag:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Pushing the tag starts an Apple Silicon macOS build. Actions checks all three
-versions, builds the `.app` and `.dmg`, and attaches
-`ServerHub_<version>_aarch64.dmg` to a GitHub Release. It uses the repository's
-short-lived `GITHUB_TOKEN`; no personal access token or signing secret is needed.
-The same workflow can also be started from **Actions → macOS release → Run
-workflow** by entering an existing version tag.
-Because the repository is private, only people with repository access can see or
-download the release. GitHub-hosted macOS Actions minutes may count against your
-plan. The artifact is currently unsigned and not notarized, so Gatekeeper may
-require confirmation; public distribution should wait for Apple Developer
-signing/notarization and a final license.
+The workflow runs frontend and Rust checks, builds the Apple Silicon `.app` and
+`.dmg` on `macos-14`, generates `SHA256SUMS.txt`, and publishes both
+`ServerHub_<version>_aarch64.dmg` and `SHA256SUMS.txt` to the GitHub Release.
+Builds are currently unsigned and not notarized; Apple Developer signing and
+notarization remain planned for future non-preview releases.
 
 The app creates a commented config in
 `~/Library/Application Support/ServerHub/config.yaml` on first start.
@@ -307,9 +330,10 @@ feature branch and a reviewed pull request to merge changes. See
 
 ## Screenshots
 
-Screenshot placeholders (dark dashboard, server details, integrated terminal,
-SFTP browser and launcher). Capture after completing the macOS manual test
-checklist.
+Screenshots (dark dashboard, server details, integrated terminal, SFTP browser,
+and launcher) will be added after completing the macOS manual acceptance
+checklist. In the meantime, you can explore the full UI safely using the
+isolated Docker demo via `scripts/dev-local.sh`.
 
 ## Current limitations
 
@@ -333,5 +357,12 @@ checklist.
 - WireGuard uses `wg-quick` and an already-configured tunnel; it does not
   provision a VPN or edit WireGuard configurations.
 
-**License:** `LICENSE` is a placeholder. The owner must select a real license
-before public distribution.
+## Security and Contributing
+
+- Security policy & private vulnerability reporting: see [SECURITY.md](SECURITY.md).
+- Development workflow & pull request guidelines: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Release history: see [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

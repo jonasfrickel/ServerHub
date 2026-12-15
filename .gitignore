@@ -26,6 +26,3 @@ known_hosts
 .idea/
 .vscode/
 *.swp
-
-# Original task brief (contains personal infrastructure details)
-ServerHub_Devin_Prompt.md

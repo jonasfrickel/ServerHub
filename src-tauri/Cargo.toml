@@ -2,6 +2,10 @@
 name = "serverhub"
 version = "0.1.0"
 description = "ServerHub – SSH client and homelab dashboard for macOS"
+license = "MIT"
+authors = ["Jonas Frickel"]
+repository = "https://github.com/jonasfrickel/ServerHub"
+homepage = "https://github.com/jonasfrickel/ServerHub"
 edition = "2024"
 rust-version = "1.89"
 publish = false

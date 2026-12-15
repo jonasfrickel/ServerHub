@@ -39,6 +39,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Resolve release tag
         id: release
@@ -52,8 +58,13 @@ jobs:
           else
             release_tag="$GITHUB_REF_NAME"
           fi
-          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          is_prerelease=false
+          if [[ "$release_tag" == *-* ]]; then
+            is_prerelease=true
+          fi
           echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Verify release tag matches app versions
         shell: bash
@@ -72,10 +83,24 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Run frontend checks & tests
+        run: |
+          npm run lint
+          npm run format:check
+          npm run typecheck
+          npm test
+
+      - name: Run Rust checks & tests
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
       - name: Build app and DMG
         run: npm run tauri build -- --bundles app,dmg
 
-      - name: Verify and rename DMG
+      - name: Verify DMG and generate SHA-256 checksums
         id: dmg
         shell: bash
         env:
@@ -87,14 +112,41 @@ jobs:
           [[ ${#images[@]} -eq 1 ]]
           version="${RELEASE_TAG#v}"
           asset="ServerHub_${version}_aarch64.dmg"
-          mv "${images[0]}" "src-tauri/target/release/bundle/dmg/$asset"
-          echo "asset=src-tauri/target/release/bundle/dmg/$asset" >> "$GITHUB_OUTPUT"
+          dmg_dir="src-tauri/target/release/bundle/dmg"
+          mv "${images[0]}" "$dmg_dir/$asset"
+          (cd "$dmg_dir" && shasum -a 256 "$asset" > SHA256SUMS.txt)
+          echo "asset=$dmg_dir/$asset" >> "$GITHUB_OUTPUT"
+          echo "checksums=$dmg_dir/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release with DMG
+      - name: Publish GitHub Release with DMG and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          ASSET: ${{ steps.dmg.outputs.asset }}
+          CHECKSUMS: ${{ steps.dmg.outputs.checksums }}
         run: |
-          gh release create "$RELEASE_TAG" "${{ steps.dmg.outputs.asset }}" \
-            --title "ServerHub ${RELEASE_TAG#v}" \
-            --notes "Apple Silicon macOS disk image. This build is unsigned and not notarized; macOS Gatekeeper may require you to confirm opening it. See the repository README for security notes."
+          set -euo pipefail
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' \
+            "Apple Silicon (aarch64) macOS preview disk image." \
+            "" \
+            "Verify download integrity before opening:" \
+            '```sh' \
+            "shasum -a 256 -c SHA256SUMS.txt" \
+            '```' \
+            "" \
+            "Note: This preview build is unsigned and not notarized; macOS Gatekeeper may require you to confirm opening it (System Settings -> Privacy & Security -> Open Anyway). See the repository README for installation and security notes." \
+            > "$notes_file"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ASSET" "$CHECKSUMS" --clobber
+          else
+            prerelease_flag=()
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              prerelease_flag=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "$ASSET" "$CHECKSUMS" \
+              "${prerelease_flag[@]}" \
+              --title "ServerHub ${RELEASE_TAG#v}" \
+              --notes-file "$notes_file"
+          fi

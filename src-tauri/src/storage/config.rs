@@ -988,6 +988,11 @@ pub const TEMPLATE: &str = r#"# ServerHub configuration
 # Note: saving from the app rewrites this file without comments.
 version: 1
 settings:
+  language: en                 # en | de
+  secret_provider: keychain    # keychain | bitwarden
+  bitwarden_cli: "/opt/homebrew/bin/bw"
+  require_device_auth: false
+  config_sync_dir: null
   poll_interval_s: 20          # 15–60 seconds
   history_retention_h: 24      # up to 168 (7 days)
   default_terminal: integrated # integrated | terminal_app | iterm2 | ghostty
@@ -1002,7 +1007,7 @@ settings:
     up_cmd: "/opt/homebrew/bin/wg-quick up {conf}"
     down_cmd: "/opt/homebrew/bin/wg-quick down {conf}"
     status_cmd: "/opt/homebrew/bin/wg show interfaces"
-    privilege_mode: osascript  # osascript | sudoers
+    privilege_mode: osascript  # osascript | sudoers | touch_id
     check_host: ""               # set in Settings, or use a server's WireGuard address
   thresholds:
     temp_c: 70

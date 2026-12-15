@@ -4,6 +4,8 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ServerHub connects to your servers on the local network (SSH, status checks and web services).</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ServerHub uses Apple Events to open SSH sessions in external terminals (Terminal.app, iTerm2) and request administrator privileges for WireGuard when configured.</string>
 	<key>LSUIElement</key>
 	<false/>
 </dict>
