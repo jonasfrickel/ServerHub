@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build-and-release:
     name: Build Apple Silicon DMG
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Check out tagged source
@@ -89,6 +89,7 @@ jobs:
           npm run format:check
           npm run typecheck
           npm test
+          npm run build
 
       - name: Run Rust checks & tests
         working-directory: src-tauri

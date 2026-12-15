@@ -50,11 +50,14 @@ jobs:
 
   rust-macos:
     name: Rust checks & tests (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Ensure frontendDist directory exists
+        run: mkdir -p dist
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -104,6 +107,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      - name: Ensure frontendDist directory exists
+        run: mkdir -p dist
 
       - name: Run SSH integration tests
         run: scripts/test-sshd.sh test

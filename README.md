@@ -127,7 +127,7 @@ git push origin v0.1.0
 ```
 
 The workflow runs frontend and Rust checks, builds the Apple Silicon `.app` and
-`.dmg` on `macos-14`, generates `SHA256SUMS.txt`, and publishes both
+`.dmg` on `macos-15`, generates `SHA256SUMS.txt`, and publishes both
 `ServerHub_<version>_aarch64.dmg` and `SHA256SUMS.txt` to the GitHub Release.
 Builds are currently unsigned and not notarized; Apple Developer signing and
 notarization remain planned for future non-preview releases.

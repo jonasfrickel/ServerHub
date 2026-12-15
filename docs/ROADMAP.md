@@ -24,6 +24,6 @@ Remaining release and integration verification:
 - **Manual iCloud/shared-folder sync**: explicit folder/save/sync steps, local baseline, review/conflict outcomes, local-only credential-provider/security settings and no background uploads. Tests use temporary local folders.
 - **Raycast**: local Script Command with an exact native `--launcher` flag, cold/warm launch handling and no credential/cloud access in the script.
 - **Structured diagnostics**: stable frontend error kinds follow the selected language in cards/dialogs; raw technical diagnostics remain available as safe fallbacks.
-- **GitHub DMG release automation**: pushing a matching `v*` tag runs CI checks, builds the Apple Silicon app and DMG on `macos-14`, generates `SHA256SUMS.txt`, and attaches both to a GitHub Release using the repository-scoped token. No signing secrets are configured.
+- **GitHub DMG release automation**: pushing a matching `v*` tag runs CI checks, builds the Apple Silicon app and DMG on `macos-15`, generates `SHA256SUMS.txt`, and attaches both to a GitHub Release using the repository-scoped token. No signing secrets are configured.
 
 Contributions need tests, dependency vetting, code review and a pull request under the [MIT License](../LICENSE). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [SECURITY.md](../SECURITY.md).
