@@ -30,7 +30,7 @@ tokio = { version = "=1.53.2", features = ["full"] }
 futures = "=0.3.34"
 async-trait = "=0.1.92"
 
-russh = "=0.64.1"
+russh = "=0.66.1"
 russh-sftp = "=3.0.1"
 
 serde = { version = "=1.0.229", features = ["derive"] }
