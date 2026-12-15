@@ -114,7 +114,9 @@ jobs:
           version="${RELEASE_TAG#v}"
           asset="ServerHub_${version}_aarch64.dmg"
           dmg_dir="src-tauri/target/release/bundle/dmg"
-          mv "${images[0]}" "$dmg_dir/$asset"
+          if [[ "${images[0]}" != "$dmg_dir/$asset" ]]; then
+            mv "${images[0]}" "$dmg_dir/$asset"
+          fi
           (cd "$dmg_dir" && shasum -a 256 "$asset" > SHA256SUMS.txt)
           echo "asset=$dmg_dir/$asset" >> "$GITHUB_OUTPUT"
           echo "checksums=$dmg_dir/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
@@ -141,13 +143,13 @@ jobs:
             > "$notes_file"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$ASSET" "$CHECKSUMS" --clobber
-          else
-            prerelease_flag=()
-            if [[ "$IS_PRERELEASE" == "true" ]]; then
-              prerelease_flag=(--prerelease)
-            fi
+          elif [[ "$IS_PRERELEASE" == "true" ]]; then
             gh release create "$RELEASE_TAG" "$ASSET" "$CHECKSUMS" \
-              "${prerelease_flag[@]}" \
+              --prerelease \
+              --title "ServerHub ${RELEASE_TAG#v}" \
+              --notes-file "$notes_file"
+          else
+            gh release create "$RELEASE_TAG" "$ASSET" "$CHECKSUMS" \
               --title "ServerHub ${RELEASE_TAG#v}" \
               --notes-file "$notes_file"
           fi
